@@ -124,6 +124,15 @@ uv run python -m scripts.evaluate_model \
   --idrid-dir data/idrid
 ```
 
+Every cohort metric (accuracy, macro F1/AUROC, kappa, QWK, referable-DR sensitivity/specificity/AUROC,
+post-calibration ECE) gets a **95% percentile-bootstrap confidence interval** (2,000 resamples of
+images, seed 42; ~15 s for the 14k-image EAM test split). They are printed per cohort and stored under
+`cohorts.<cohort>.confidence_intervals` in `eval_summary.json`. Tune with `--n-bootstrap`
+(`0` disables), `--ci-level` and `--bootstrap-seed`. Resampling is per image because EAM has no
+patient IDs, so both eyes of one patient can fall in the same resample and the intervals are
+slightly too narrow. Resamples where a metric is undefined (e.g. no referable case drawn) are
+skipped; `n_valid` records how many were used.
+
 ---
 
 ### What gets logged to W&B
@@ -141,6 +150,7 @@ holding a `train` run and an `evaluate` run. `models/<dir>/wandb_run.json` links
 | train | summary `best/*`, `epochs_completed`, `early_stopped`, `total_train_time_min` | Run comparison table |
 | evaluate | `eval/calibration/{temperature,nll_before,nll_after,ece_before,ece_after}` | Temperature scaling on EAM val |
 | evaluate | `eval/{eam_test,idrid_external}/{accuracy,macro_f1,macro_auroc,cohen_kappa,qwk,referable_dr_*,ece_before,ece_after,n_samples}` | Internal vs external validation |
+| evaluate | `eval/<cohort>/<metric>_ci_{low,high}`, `eval/<cohort>/{ci_level,n_bootstrap}` | Bootstrap confidence intervals |
 | evaluate | `eval/<cohort>/{confusion_matrix,reliability_diagram}` images, `per_class_table`, `confusion_matrix_table`, `top_failure_modes` tables | Error analysis |
 | evaluate | `eval/sanity/{blank_black,gaussian_noise}/*`, `eval/hardware/{p50_ms,p95_ms,mean_ms,peak_vram_mb,param_count}` | OOD sanity checks, latency profile |
 | evaluate | artifact `eval-<run id>` (eval_summary.json, calibration.json, PNGs) | Audit trail |

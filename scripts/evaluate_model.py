@@ -11,14 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from PIL import Image
-from sklearn.metrics import (
-    accuracy_score,
-    classification_report,
-    cohen_kappa_score,
-    confusion_matrix,
-    f1_score,
-    roc_auc_score,
-)
+from sklearn.metrics import classification_report, confusion_matrix
 from torch.utils.data import DataLoader, Dataset
 from torchvision.datasets import ImageFolder
 from tqdm import tqdm
@@ -39,7 +32,13 @@ from src.constants import (
     DEFAULT_UNCERTAINTY_MAX_PROB,
     EVAL_SUMMARY_FILENAME,
     ICDR_LABELS,
-    REFERABLE_DR_THRESHOLD,
+)
+from src.metrics import (
+    DEFAULT_BOOTSTRAP_SEED,
+    DEFAULT_CI_LEVEL,
+    DEFAULT_N_BOOTSTRAP,
+    bootstrap_ci,
+    scalar_metrics,
 )
 
 
@@ -97,34 +96,33 @@ def collect_logits(
     return np.concatenate(logits_list, axis=0), np.asarray(labels_list, dtype=np.int64), paths
 
 
+# Metrics that get a bootstrap CI (everything computed from the calibrated probabilities).
+CI_METRIC_KEYS = (
+    "accuracy",
+    "macro_f1",
+    "macro_auroc",
+    "cohen_kappa",
+    "qwk",
+    "referable_dr_sensitivity",
+    "referable_dr_specificity",
+    "referable_dr_auroc",
+    "ece_after",
+)
+
+
 def compute_cohort_metrics(
     logits: np.ndarray,
     labels: np.ndarray,
     paths: list[str],
     temperature: float,
+    n_bootstrap: int = DEFAULT_N_BOOTSTRAP,
+    ci_level: float = DEFAULT_CI_LEVEL,
+    bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
 ) -> dict:
     probs_raw = softmax_np(logits, temperature=1.0)
     probs_cal = softmax_np(logits, temperature=temperature)
     preds = np.argmax(probs_cal, axis=1)
-
-    y_ref_true = (labels >= REFERABLE_DR_THRESHOLD).astype(int)
-    y_ref_prob = probs_cal[:, REFERABLE_DR_THRESHOLD:].sum(axis=1)
-    y_ref_pred = (preds >= REFERABLE_DR_THRESHOLD).astype(int)
-
-    tp = int(np.sum((y_ref_true == 1) & (y_ref_pred == 1)))
-    fn = int(np.sum((y_ref_true == 1) & (y_ref_pred == 0)))
-    tn = int(np.sum((y_ref_true == 0) & (y_ref_pred == 0)))
-    fp = int(np.sum((y_ref_true == 0) & (y_ref_pred == 1)))
-
-    try:
-        macro_auroc = float(roc_auc_score(labels, probs_cal, multi_class="ovr", average="macro"))
-    except ValueError:
-        macro_auroc = float("nan")
-
-    try:
-        ref_auroc = float(roc_auc_score(y_ref_true, y_ref_prob))
-    except ValueError:
-        ref_auroc = float("nan")
+    point = scalar_metrics(labels, probs_cal)
 
     cm = confusion_matrix(labels, preds, labels=list(range(5)))
     report = classification_report(
@@ -150,22 +148,39 @@ def compute_cohort_metrics(
         for i in top_wrong
     ]
 
-    return {
+    metrics = {
         "n_samples": int(len(labels)),
-        "accuracy": float(accuracy_score(labels, preds)),
-        "macro_f1": float(f1_score(labels, preds, average="macro", zero_division=0)),
-        "macro_auroc": macro_auroc,
-        "cohen_kappa": float(cohen_kappa_score(labels, preds)),
-        "qwk": float(cohen_kappa_score(labels, preds, weights="quadratic")),
-        "referable_dr_sensitivity": float(tp / max(tp + fn, 1)),
-        "referable_dr_specificity": float(tn / max(tn + fp, 1)),
-        "referable_dr_auroc": ref_auroc,
+        **{key: value for key, value in point.items() if key != "ece"},
         "ece_before": compute_ece(probs_raw, labels),
-        "ece_after": compute_ece(probs_cal, labels),
+        "ece_after": point["ece"],
         "confusion_matrix": cm.tolist(),
         "per_class": report,
         "top_failure_modes": failure_modes,
     }
+
+    if n_bootstrap > 0:
+        ci = bootstrap_ci(labels, probs_cal, n_bootstrap, ci_level, bootstrap_seed)
+        # Calibrated probabilities are bootstrapped, so the generic "ece" is the post-scaling ECE.
+        ci["metrics"]["ece_after"] = ci["metrics"].pop("ece")
+        metrics["confidence_intervals"] = ci
+    return metrics
+
+
+def format_with_ci(metrics: dict, key: str) -> str:
+    """Render ``0.812 [0.790, 0.833]`` (or just the point estimate when no CI was computed)."""
+    value = f"{metrics[key]:.4f}"
+    ci = metrics.get("confidence_intervals", {}).get("metrics", {}).get(key)
+    if ci is None:
+        return value
+    return f"{value} [{ci['low']:.4f}, {ci['high']:.4f}]"
+
+
+def print_cohort_summary(cohort: str, metrics: dict) -> None:
+    ci = metrics.get("confidence_intervals")
+    level = f" ({ci['ci_level']:.0%} CI, {ci['n_bootstrap']} bootstrap resamples)" if ci else ""
+    print(f"{cohort} n={metrics['n_samples']}{level}")
+    for key in CI_METRIC_KEYS:
+        print(f"  {key:<26} {format_with_ci(metrics, key)}")
 
 
 COHORT_SCALAR_KEYS = (
@@ -190,6 +205,13 @@ def log_cohort_to_wandb(run, cohort: str, metrics: dict, plots: dict[str, Path])
     wandb = tracking.wandb
     for key in COHORT_SCALAR_KEYS:
         run.summary[f"eval/{cohort}/{key}"] = metrics[key]
+    ci = metrics.get("confidence_intervals")
+    if ci is not None:
+        run.summary[f"eval/{cohort}/ci_level"] = ci["ci_level"]
+        run.summary[f"eval/{cohort}/n_bootstrap"] = ci["n_bootstrap"]
+        for key, bounds in ci["metrics"].items():
+            run.summary[f"eval/{cohort}/{key}_ci_low"] = bounds["low"]
+            run.summary[f"eval/{cohort}/{key}_ci_high"] = bounds["high"]
     run.summary[f"eval/{cohort}/per_class"] = {
         name: metrics["per_class"].get(name, {}) for name in tracking.CLASS_NAMES
     }
@@ -352,8 +374,22 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--skip-eam", action="store_true")
     parser.add_argument("--skip-idrid", action="store_true")
+    parser.add_argument(
+        "--n-bootstrap",
+        type=int,
+        default=DEFAULT_N_BOOTSTRAP,
+        help="Bootstrap resamples for per-cohort confidence intervals (0 disables them).",
+    )
+    parser.add_argument("--ci-level", type=float, default=DEFAULT_CI_LEVEL)
+    parser.add_argument("--bootstrap-seed", type=int, default=DEFAULT_BOOTSTRAP_SEED)
     tracking.add_wandb_args(parser)
     args = parser.parse_args()
+    if args.n_bootstrap < 0:
+        parser.error("--n-bootstrap must be >= 0")
+    if not 0.0 < args.ci_level < 1.0:
+        parser.error("--ci-level must be in (0, 1)")
+    ci_args = (args.n_bootstrap, args.ci_level, args.bootstrap_seed)
+
 
     device = torch.device(
         "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
@@ -372,6 +408,9 @@ def main() -> None:
         "train_run_url": train_ref.get("url"),
         "uncertainty_max_prob": DEFAULT_UNCERTAINTY_MAX_PROB,
         "uncertainty_margin": DEFAULT_UNCERTAINTY_MARGIN,
+        "n_bootstrap": args.n_bootstrap,
+        "ci_level": args.ci_level,
+        "bootstrap_seed": args.bootstrap_seed,
     }
     train_cfg_path = args.model_dir / "training_config.json"
     if train_cfg_path.exists():
@@ -417,7 +456,10 @@ def main() -> None:
         test_ds = FolderWithPaths(ImageFolder(splits["test"]), processor)
         test_loader = DataLoader(test_ds, batch_size=args.batch_size, num_workers=args.num_workers)
         test_logits, test_labels, test_paths = collect_logits(model, test_loader, device, "EAM Test")
-        eam_metrics = compute_cohort_metrics(test_logits, test_labels, test_paths, temperature)
+        eam_metrics = compute_cohort_metrics(
+            test_logits, test_labels, test_paths, temperature, *ci_args
+        )
+        print_cohort_summary("EAM test", eam_metrics)
         summary["cohorts"]["eam_test"] = eam_metrics
         save_confusion_matrix_plot(
             eam_metrics["confusion_matrix"],
@@ -448,7 +490,10 @@ def main() -> None:
             idrid_ds = PathLabelDataset(records, processor)
             idrid_loader = DataLoader(idrid_ds, batch_size=args.batch_size, num_workers=args.num_workers)
             id_logits, id_labels, id_paths = collect_logits(model, idrid_loader, device, "IDRiD External")
-            id_metrics = compute_cohort_metrics(id_logits, id_labels, id_paths, temperature)
+            id_metrics = compute_cohort_metrics(
+                id_logits, id_labels, id_paths, temperature, *ci_args
+            )
+            print_cohort_summary("IDRiD external", id_metrics)
             summary["cohorts"]["idrid_external"] = id_metrics
             save_confusion_matrix_plot(
                 id_metrics["confusion_matrix"],
