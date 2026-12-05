@@ -287,10 +287,37 @@ Inference: 10.3 ms p50 / 12.8 ms p95 per image on the RTX 4090, 142 MB peak VRAM
 
 ## 8. Next steps
 
-- Done 2026-12-05/06: clean split v1 and the three loss options, see §9.
-- Open: longer training or a second seed for A and B (differences are ≤ 1 QWK point); per-class decision
-  thresholds tuned on val if minority-grade recall matters more than kappa; IDRiD calibration (ECE 0.17–0.26 after
-  EAM-fitted temperature scaling, a domain shift that a temperature cannot fix).
+Done 2026-12-05/06: clean split v1 and the three loss options (§9). Next, in this order (decided 2026-12-06):
+
+**Not next: 100 epochs.** The paper trains for 100 epochs; we trained 15. Run A's curve argues against simply
+training longer:
+
+- Validation CE reached its minimum at epoch 9 (0.426) and rose to 0.449 by epoch 15 while training CE kept
+  falling (0.40 → 0.28): the onset of overfitting. Validation QWK was flat over the last four epochs
+  (0.796–0.799). On the 30k leaky subset, longer training only memorised the data (training CE 0.01).
+- The cosine schedule is stretched to the run length, so 100 epochs is a different recipe, not more of the same:
+  the learning rate stays high about 6× longer. Most of A's late gain (QWK 0.78 → 0.80, epochs 9–13) came
+  while the learning rate was annealing. With `--patience 5` a 100-epoch run would likely stop at epoch 20–30,
+  still at a high learning rate, and never reach that phase. Any long run needs early stopping off.
+- Cost: ~4.5 h of GPU for an expected gain inside the CI (±0.02 QWK).
+
+**1. Decision-rule tuning on run A (no training) — done, §10.** Fit per-grade decision offsets or ordinal thresholds on the
+clean val split only, then evaluate once on test and IDRiD. Question: can A reach B's minority-grade recall
+(+3 balanced-accuracy points) without retraining, and what does that cost in kappa? Results in §10.
+
+**2. Run A at 512 px instead of 256 px (~2 h).** The largest expected gain. Mild NPDR is the bottleneck (recall
+0.10–0.19) and is defined by microaneurysms, a few pixels wide in a 600 px photo and largely lost at 256 px.
+The SwinV2 checkpoint accepts 384 and 512 px inputs (checked; ~2.5× slower per batch at 512). Implemented as
+`--image-size`; a deviation from the paper's 256 px setup, reported next to the 256 px baseline, not instead
+of it. Everything else stays as in run A, so resolution is the only change.
+
+**3. Is the model under-trained? (~1.5 h).** Run A for 30 epochs with early stopping off. If it does not beat
+15 epochs by more than the CI, 100 will not either, and that justifies the deviation from the paper.
+Only if 30 clearly helps, run 100.
+
+Also open: a second seed for A and B (their difference, ≤ 1 QWK point, is within single-run noise); IDRiD
+calibration (ECE 0.17–0.26 after EAM-fitted temperature scaling, a domain shift that a single temperature
+cannot fix).
 
 ## 9. Clean split v1 results (2026-12-06)
 
@@ -375,6 +402,64 @@ Paired (B − A): kappa +0.053 [+0.006, +0.101], macro F1 +0.056 [+0.011, +0.102
 5. **Mild NPDR is the hard grade.** Recall 0.10–0.19 on EAM for every loss (0.24–0.64 on IDRiD): one-grade
    confusions with No DR dominate, which QWK penalises little and unweighted kappa fully.
 
+## 10. Decision-rule tuning on run A (2026-12-06)
+
+**Question.** Can run A (unweighted CE) reach run B's minority-grade recall by changing only how a grade is
+read from its outputs, without retraining, and what does it cost?
+
+**Method** (`src/decision.py`, `scripts/tune_decision.py`). Every rule was fitted on clean val only, then scored
+once on clean test (2,000 bootstrap resamples of 4,660 patient groups) and IDRiD (516 images), paired against
+A's and B's plain argmax.
+
+| Rule | What it does | Fitted values |
+|---|---|---|
+| argmax | default: the most probable grade | — |
+| logit adjustment, τ = 1 | add −log(train prior) to log-probabilities (Menon et al., 2021); Bayes rule for balanced accuracy | offsets 0 / 2.76 / 1.56 / 4.15 / 3.45 |
+| offsets, max balanced accuracy | per-grade offsets maximising val balanced accuracy | 0 / 2.55 / 0 / 1.95 / 2.20 |
+| offsets, balanced accuracy with kappa kept | as above, subject to val kappa ≥ argmax kappa − 0.01 | 0 / 0.85 / 0 / 0.55 / 1.00 |
+| offsets, max kappa | per-grade offsets maximising val unweighted kappa | 0 / 0.05 / 0.20 / −0.20 / 0.20 |
+| ordinal thresholds, max QWK | thresholds on the expected grade Σ k·p_k maximising val QWK | 0.40 / 1.30 / 2.07 / 3.09 |
+
+**Clean test** (n = 8,871; differences vs A argmax with paired 95% CIs):
+
+| Rule | QWK | Kappa | Balanced acc. | Accuracy | Ref. sens. / spec. | Recall grade 0–4 |
+|---|---|---|---|---|---|---|
+| A argmax | 0.785 | 0.631 | 0.538 | 0.869 | 0.751 / 0.972 | 0.97 / 0.10 / 0.68 / 0.32 / 0.62 |
+| A logit adjustment τ = 1 | 0.740 (−0.045 [−0.059, −0.031]) | 0.412 (−0.219) | 0.602 (+0.065 [+0.041, +0.087]) | 0.702 | 0.739 / 0.962 | 0.75 / 0.47 / 0.54 / 0.59 / 0.66 |
+| A offsets, max balanced | 0.757 (−0.028) | 0.436 (−0.195) | 0.592 (+0.054) | 0.732 | 0.649 / 0.986 | 0.81 / 0.48 / 0.46 / 0.51 / 0.69 |
+| A offsets, kappa kept | 0.789 (+0.004 [−0.002, +0.010]) | 0.610 (−0.021 [−0.029, −0.012]) | 0.554 (+0.017 [+0.003, +0.030]) | 0.856 | 0.731 / 0.976 | 0.96 / 0.18 / 0.63 / 0.34 / 0.67 |
+| A offsets, max kappa | 0.788 (+0.003) | 0.635 (+0.004 [−0.000, +0.008]) | 0.533 | 0.869 | 0.761 / 0.970 | 0.97 / 0.10 / 0.69 / 0.27 / 0.63 |
+| A ordinal, max QWK | **0.809** (+0.024 [+0.016, +0.032]) | 0.540 (−0.091 [−0.105, −0.077]) | 0.573 (+0.035 [+0.008, +0.062]) | 0.817 | 0.730 / 0.977 | 0.93 / 0.21 / 0.50 / 0.59 / 0.63 |
+| B argmax (reference) | 0.782 | 0.601 | 0.570 | 0.847 | 0.765 / 0.966 | 0.94 / 0.19 / 0.67 / 0.42 / 0.63 |
+
+**IDRiD** (n = 516): ordinal max-QWK thresholds raise QWK from 0.778 to **0.821** (+0.043 [+0.026, +0.062]) and
+referable sensitivity from 0.910 to 0.926 (specificity 0.907 → 0.876). Kappa-kept offsets give QWK 0.792
+(+0.014 [+0.002, +0.027]) at unchanged sensitivity and higher specificity (0.928). Logit adjustment τ = 1 raises
+balanced accuracy by 4.3 points [+0.4, +8.7]. Full numbers: `models/clean_v1_decision/decision_rules.json`.
+
+**Findings**
+
+1. **No free lunch.** Every rule moves A along a trade-off between agreement on the common grade (kappa,
+   accuracy, No-DR recall) and recall of the rare grades. Logit adjustment buys +6.5 balanced-accuracy points by
+   calling a quarter of the No-DR eyes Mild (No-DR recall 0.97 → 0.75), and loses 22 kappa points.
+2. **A with tuned offsets is statistically indistinguishable from B.** The kappa-kept rule lands between A and
+   B: vs B, kappa +0.010 [−0.004, +0.023] and balanced accuracy −0.016 [−0.038, +0.004]. Most of what the sqrt
+   class weights did in training is reproducible after training, on the same trade-off curve; B keeps a small,
+   significant edge in referable sensitivity (+0.034 [+0.020, +0.049]).
+3. **QWK can be optimised directly, and the gain transfers to IDRiD** (+0.024 test, +0.043 IDRiD), but by
+   pushing predictions toward the middle grades: accuracy 0.869 → 0.817, kappa −0.09, Moderate NPDR recall
+   0.68 → 0.50. It is a better QWK, not a better classifier. Reported as a separate operating point, not as the
+   headline number.
+4. **Argmax is already kappa-optimal** (max-kappa offsets are within ±0.2 of zero and change nothing), which is
+   consistent with A being well calibrated on EAM (T = 1.24, ECE 0.016).
+5. **Mild NPDR is the limit.** Even the rule that maximises balanced accuracy only gets Mild recall to 0.48, at
+   the cost of No-DR recall 0.81 and Moderate recall 0.46. The information is not in A's outputs. This supports
+   the 512 px experiment (§8, step 2) rather than more threshold tuning.
+
+**Decision.** Keep plain argmax as the reported default for A (pre-registered). Report the ordinal max-QWK rule as
+a QWK-optimised operating point and the kappa-kept offsets as the balanced operating point, each labelled as
+post-hoc. Rules were selected on val; test and IDRiD were scored once.
+
 ## Artefacts
 
 | Item | Location |
@@ -383,5 +468,6 @@ Paired (B − A): kappa +0.053 [+0.006, +0.101], macro F1 +0.056 [+0.011, +0.102
 | Evaluation summary | `models/swinv2_dr_ce/eval_summary.json`, `calibration.json`, confusion/reliability PNGs |
 | Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log`; `models/clean_{A_ce,B_ce_sqrt,C_focal_sqrt}.log`, `models/clean_eval_*.log` |
 | Paired comparison | `models/clean_v1_comparison/paired.json` (`scripts/compare_runs.py`) |
+| Decision rules | `models/clean_v1_decision/decision_rules.json` (`scripts/tune_decision.py`) |
 | W&B project `dr-grading-swinv2` | runs `ce-unweighted` (u1h21b9m), `ce-sqrt-weights` (ky6acpyp), `ce-unweighted-eval` (becfqzw1) |
-| Decision log | `docs/llm_prompts_log.md` entries 012–020 |
+| Decision log | `docs/llm_prompts_log.md` entries 012–021 |
