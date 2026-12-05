@@ -1,40 +1,39 @@
-# Diabetic Retinopathy Grading Workbench
+# DR Grading Workbench — Streamlit source package
 
-A clinician tool for viewing retinal photos, grading diabetic retinopathy, and comparing each grade with an AI grade that stays hidden until the clinician has submitted theirs.
+The live preview here can't run a Streamlit app. Instead I'll write the full Streamlit (Python) project and give it to you as a downloadable zip. You run it on your own computer or deploy it to Google Cloud.
 
-## Core flow
+## What the app does
+1. **Image list**: a simple table with image ID, patient ID, eye (left/right) and age, loaded from the open dataset's label file.
+2. **Filters** in the sidebar: eye, age range, patient ID search, grading status (graded / not graded), clinician grade, AI grade, agreement (agree / disagree).
+3. **Viewer**: large image with zoom, brightness/contrast and a green-channel toggle.
+4. **Grading form** (5-level international scale, 0 No DR to 4 Proliferative DR): checkboxes for lesions, image quality, referable flag set automatically for grade 2 and up, comment.
+5. **Blinded AI score**: your model's grade is hidden until the clinician saves their own grade, then shown with its confidence and an agree / off-by-N badge.
+6. **Dashboard**: exact agreement, agreement within one grade, quadratic weighted kappa, clinician-vs-AI confusion matrix, referable-DR agreement.
+7. **CSV export** of all grades.
+8. **Clinician name** entered at start, so each grade is tied to a clinician.
+
+## Your model
+`model_adapter.py` has one function, `predict(image) -> (grade, confidence)`, where you load your saved model (PyTorch / TensorFlow / Keras, whichever it is). Scores are computed and cached in the database but never shown before the clinician has graded that image. There's also an option to import scores you already computed from a CSV.
+
+## Storage
+SQLite by default (`dr_grading.db`), with tables `images`, `clinician_grades` and `ai_grades`. Images are read from a local folder. There's a setting to read images from a Google Cloud Storage bucket instead.
+
+## Deliverable
 ```text
-Upload fundus images -> Case list -> Viewer + grading panel -> Submit grade
-   -> AI grade revealed -> Agreement shown -> Dashboard stats
+dr_streamlit/
+  app.py              main page: list + filters
+  pages/1_Grade.py    viewer + grading
+  pages/2_Dashboard.py
+  db.py               SQLite schema and queries
+  model_adapter.py    your model goes here
+  metrics.py          kappa, confusion matrix (with tests)
+  load_dataset.py     imports the dataset's label CSV
+  requirements.txt
+  README.md           setup, dataset download, Cloud Run deploy steps
 ```
-
-## Features
-1. **Sign-in**: clinician accounts with email and password, so each grade belongs to a named clinician.
-2. **Image upload**: drag and drop one or many photos (JPG/PNG), with optional patient/eye label (left/right) and notes.
-3. **Case list**: table of images with status (Not graded / Graded), the clinician's grade, and filters by status and grade.
-4. **Image viewer**: large dark canvas with zoom, pan, brightness/contrast, a green-channel toggle (helps spot microaneurysms and haemorrhages), and reset.
-5. **Grading panel** (international 5-level scale):
-   - 0 No DR, 1 Mild NPDR, 2 Moderate NPDR, 3 Severe NPDR, 4 Proliferative DR
-   - Checkboxes for findings: microaneurysms, haemorrhages, hard exudates, cotton wool spots, venous beading, IRMA, neovascularisation
-   - Referable flag (auto-set for grade 2+), image quality (good / adequate / ungradable), free-text comment
-6. **Blinded AI grade**: the AI grades each image in the background on upload, but its result is never shown or sent to the browser until that clinician submits their own grade. After submission, the panel reveals the AI grade, its confidence, its noted findings and a short rationale, with an agree / off-by-N badge.
-7. **Dashboard**: number graded, exact agreement rate, agreement within one grade, weighted kappa, a 5x5 confusion matrix (clinician vs AI), and referable-DR agreement.
-8. **Export**: download all grades as CSV.
-
-## Visual direction
-Clinical dark workspace: near-black viewer so images read accurately, slate panels, one teal accent, colour-coded grade chips (green to red), monospaced figures for stats.
+The dataset column mapping follows your dataset choice (ODIR-5K maps patient ID, eye and age directly). I'll check it by running the app headless here with a few sample images and a dummy model, then put the zip in your Files.
 
 ## Technical details
-- Lovable Cloud: tables `images`, `clinician_grades`, `ai_grades` (row-level security; `ai_grades` readable only by the server); private storage bucket for images.
-- AI grading via Lovable AI Gateway vision model (default Gemini model), structured output {grade, confidence, findings[], rationale}; run in a server function at upload.
-- Blinding enforced on the server: a server function returns the AI grade only if the requesting clinician already has a grade for that image.
-- Kappa (quadratic weighted) and confusion matrix computed in a tested utility.
-- Routes: `/login`, `/cases`, `/cases/$id`, `/dashboard`, `/upload`.
-
-## Disclaimer
-The AI grade is from a general-purpose vision model, not a validated medical device; shown as a research/comparison aid only.
-
-## Optional ideas
-- Plug in your own trained DR model through an API instead of the built-in AI.
-- Multiple clinicians grading the same image with inter-grader agreement.
-- Macular oedema grading.
+- Streamlit ≥1.35, pandas, Pillow, scikit-learn (kappa), plotly (matrix), sqlite3 from the standard library; google-cloud-storage is optional.
+- Blinding is enforced in `db.py`: the AI grade query returns nothing unless that clinician has a saved grade for the image.
+- pytest for `metrics.py`.
