@@ -126,6 +126,27 @@ Add `--wandb-log-model` to upload the best checkpoint (~110 MB) as a versioned W
 
 ---
 
+### Clean-split loss comparison (options A/B/C of `docs/clean_split_plan.md`)
+
+All three train on the full clean train split (70,968 images) with on-the-fly augmentation for every grade:
+```bash
+COMMON="--split-manifest data/splits/eam_clean_v1.csv.gz --augment light --epochs 15 --patience 5 \
+  --batch-size 64 --grad-accum 4 --lr 4e-4 --wandb-tags clean-v1 loss-comparison"
+# A: unweighted cross-entropy (paper baseline)
+uv run python -m scripts.train_swin $COMMON --loss ce --class-weights none \
+  --output-dir models/clean_v1_A_ce --wandb-run-name clean-A-ce
+# B: cross-entropy with sqrt inverse-frequency class weights
+uv run python -m scripts.train_swin $COMMON --loss ce --class-weights sqrt \
+  --output-dir models/clean_v1_B_ce_sqrt --wandb-run-name clean-B-ce-sqrt
+# C: focal loss, gamma 2, alpha = sqrt class weights
+uv run python -m scripts.train_swin $COMMON --loss focal --focal-gamma 2 --class-weights sqrt \
+  --output-dir models/clean_v1_C_focal_sqrt --wandb-run-name clean-C-focal-sqrt
+```
+`val/loss` stays plain cross-entropy in all three; the optimised loss is `*/train_objective`.
+`val/balanced_acc` and `val/kappa` (unweighted) are logged for comparison with the paper.
+
+---
+
 ## 5. Calibration, External Validation & Hardware Profiling
 
 Fits Temperature Scaling on EAM `val`, evaluates on EAM `test` (internal) and IDRiD (external), runs blank/noise sanity checks, profiles RTX 4090 latency/VRAM, and exports PNG plots + `eval_summary.json`:

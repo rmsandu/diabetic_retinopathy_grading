@@ -1,6 +1,6 @@
 # Plan: Pre-processing for a Clean EAM Split
 
-Status: **Steps 1–7 implemented** (`src/clean_split.py`, `scripts/build_clean_split.py`, frozen files in `data/splits/`, split v1 built 2026-12-05); Step 8 (training) in progress. Decided: 80/10/10 split, synthetic frozen IDs, three loss options (A/B/C). Numbers below come from the local EAM copy
+Status: **Steps 1–7 implemented** (`src/clean_split.py`, `scripts/build_clean_split.py`, frozen files in `data/splits/`, split v1 built 2026-12-05); Step 8 (training: `--loss focal`, `--split-manifest`, `src/losses.py`) implemented and runs A/B/C started 2026-12-05. Decided: 80/10/10 split, synthetic frozen IDs, three loss options (A/B/C). Numbers below come from the local EAM copy
 (`data/eam/augmented_resized_V2`, 143,669 files). Background and the issues this fixes are in
 [`results_summary.md`](results_summary.md) §1, §5 and §6.
 

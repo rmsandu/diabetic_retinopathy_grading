@@ -221,3 +221,30 @@ def test_evaluate_split_reports_unweighted_val_loss_and_pinned_qwk() -> None:
     unweighted, *_ = evaluate_split(LogitsPassthrough(), loader, torch.device("cpu"), None)
     assert "val_train_objective" not in unweighted
     assert unweighted["val_loss"] == pytest.approx(metrics["val_loss"])
+
+    from sklearn.metrics import balanced_accuracy_score
+
+    assert unweighted["val_balanced_acc"] == pytest.approx(balanced_accuracy_score(labels, preds))
+    assert unweighted["val_kappa"] == pytest.approx(
+        cohen_kappa_score(labels, preds, labels=list(range(5)))
+    )
+    focal, *_ = evaluate_split(LogitsPassthrough(), loader, torch.device("cpu"), None, None, 2.0)
+    assert focal["val_train_objective"] < focal["val_loss"]
+
+
+def test_record_dataset_feeds_hf_transform_dataset(tmp_path: Path) -> None:
+    from scripts.train_swin import HFTransformDataset, RecordDataset
+
+    class FakeProcessor:
+        def __call__(self, images, return_tensors):
+            import torch
+
+            return {"pixel_values": torch.zeros(1, 3, 8, 8) + images.size[0]}
+
+    path = tmp_path / "img.jpg"
+    Image.new("RGB", (40, 40), (200, 90, 40)).save(path)
+    records = [{"file_path": str(path), "dr_grade": 3}]
+    ds = HFTransformDataset(RecordDataset(records), FakeProcessor(), augment="light")
+    pixels, label = ds[0]
+    assert label == 3 and pixels.shape == (3, 8, 8)
+    assert RecordDataset(records).targets == [3]

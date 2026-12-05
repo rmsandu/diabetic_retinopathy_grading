@@ -17,6 +17,7 @@ import torch.nn.functional as F
 from PIL import Image
 from sklearn.metrics import (
     accuracy_score,
+    balanced_accuracy_score,
     classification_report,
     cohen_kappa_score,
     f1_score,
@@ -34,7 +35,9 @@ from transformers import (
 
 from scripts.download_data import check_grade_folders, discover_eam_splits
 from src import tracking
+from src.clean_split import load_clean_split, sha256_file
 from src.constants import DEFAULT_BACKBONE, ICDR_LABELS, REFERABLE_DR_THRESHOLD
+from src.losses import FocalLoss, focal_terms
 
 
 def set_seed(seed: int) -> None:
@@ -68,6 +71,20 @@ def stratified_subsample_indices(targets: list[int], max_samples: int, seed: int
     return sorted(selected)
 
 
+class RecordDataset(Dataset):
+    """(file path, grade) pairs from clean-split records, in the shape HFTransformDataset expects."""
+
+    def __init__(self, records: list[dict]):
+        self.records = records
+        self.targets = [int(r["dr_grade"]) for r in records]
+
+    def __len__(self) -> int:
+        return len(self.records)
+
+    def __getitem__(self, idx: int) -> tuple[str, int]:
+        return self.records[idx]["file_path"], self.targets[idx]
+
+
 class HFTransformDataset(Dataset):
     """Wrap an ImageFolder (or Subset) with optional torchvision augmentation + HF processor."""
 
@@ -79,6 +96,7 @@ class HFTransformDataset(Dataset):
                 [
                     transforms.RandomHorizontalFlip(p=0.5),
                     transforms.RandomRotation(degrees=15),
+                    transforms.ColorJitter(brightness=0.1, contrast=0.1, saturation=0.1),
                 ]
             )
             if augment == "light"
@@ -90,19 +108,25 @@ class HFTransformDataset(Dataset):
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, int]:
         img, label = self.base_dataset[idx]
-        if not isinstance(img, Image.Image):
-            img = Image.open(img)
-        img = img.convert("RGB")
+        if isinstance(img, Image.Image):
+            img = img.convert("RGB")
+        else:
+            with Image.open(img) as im:
+                img = im.convert("RGB")
         if self.aug is not None:
             img = self.aug(img)
         pixel_values = self.processor(images=img, return_tensors="pt")["pixel_values"].squeeze(0)
         return pixel_values, int(label)
 
 
-def compute_class_weights(targets: list[int], mode: str, num_classes: int = 5) -> torch.Tensor | None:
+def compute_class_weights(
+    targets: list[int], mode: str, num_classes: int = 5
+) -> torch.Tensor | None:
     if mode == "none":
         return None
-    counts = np.bincount(np.asarray(targets, dtype=np.int64), minlength=num_classes).astype(np.float64)
+    counts = np.bincount(np.asarray(targets, dtype=np.int64), minlength=num_classes).astype(
+        np.float64
+    )
     counts = np.maximum(counts, 1.0)
     if mode == "balanced":
         weights = counts.sum() / (num_classes * counts)
@@ -115,16 +139,23 @@ def compute_class_weights(targets: list[int], mode: str, num_classes: int = 5) -
 
 
 class LossTracker:
-    """Running means of plain cross-entropy and, with class weights, the weighted objective.
+    """Running means of plain cross-entropy and of the training objective.
 
     ``ce`` is always the unweighted per-image cross-entropy, so it is comparable across runs that
-    train with different class weights. ``objective`` is the exact weighted mean that the
-    optimiser minimises: sum(w_i * l_i) / sum(w_i), matching ``nn.CrossEntropyLoss(weight=w)``.
+    train with different losses. ``objective`` is the exact loss the optimiser minimises:
+    sum(w_i * l_i) / sum(w_i), with l_i the per-image focal term (cross-entropy when gamma = 0),
+    matching ``nn.CrossEntropyLoss(weight=w)`` and ``FocalLoss(gamma, alpha=w)``.
     """
 
-    def __init__(self, class_weights: torch.Tensor | None = None):
+    def __init__(self, class_weights: torch.Tensor | None = None, gamma: float = 0.0):
         self.class_weights = class_weights
+        self.gamma = float(gamma)
         self.reset()
+
+    @property
+    def is_plain(self) -> bool:
+        """True when the objective is plain cross-entropy (nothing extra to log)."""
+        return self.class_weights is None and self.gamma == 0
 
     def reset(self) -> None:
         self.ce_sum = 0.0
@@ -137,10 +168,14 @@ class LossTracker:
         logits = logits.detach().float()
         self.ce_sum += float(F.cross_entropy(logits, labels, reduction="sum"))
         self.n += labels.numel()
-        if self.class_weights is not None:
-            w = self.class_weights.to(logits.device)
-            self.weighted_sum += float(F.cross_entropy(logits, labels, weight=w, reduction="sum"))
-            self.weight_total += float(w[labels].sum())
+        if not self.is_plain:
+            terms = focal_terms(logits, labels, self.gamma)
+            if self.class_weights is None:
+                w = torch.ones_like(terms)
+            else:
+                w = self.class_weights.to(logits.device)[labels]
+            self.weighted_sum += float((w * terms).sum())
+            self.weight_total += float(w.sum())
 
     @property
     def ce(self) -> float:
@@ -148,7 +183,7 @@ class LossTracker:
 
     @property
     def objective(self) -> float:
-        if self.class_weights is None:
+        if self.is_plain:
             return self.ce
         return self.weighted_sum / max(self.weight_total, 1e-12)
 
@@ -160,14 +195,15 @@ def evaluate_split(
     device: torch.device,
     amp_dtype: torch.dtype | None,
     class_weights: torch.Tensor | None = None,
+    focal_gamma: float = 0.0,
 ) -> tuple[dict[str, float], dict, np.ndarray, np.ndarray]:
     """Return (scalar metrics, per-class report, labels, preds) for a validation pass.
 
     ``val_loss`` is unweighted cross-entropy for every run; ``val_train_objective`` (only with
-    class weights) is the weighted loss the run optimises.
+    class weights or focal loss) is the loss the run optimises.
     """
     model.eval()
-    losses = LossTracker(class_weights)
+    losses = LossTracker(class_weights, focal_gamma)
     all_probs: list[np.ndarray] = []
     all_labels: list[int] = []
 
@@ -207,17 +243,19 @@ def evaluate_split(
     metrics = {
         "val_loss": losses.ce,
         "val_acc": float(accuracy_score(y_true, y_pred)),
+        "val_balanced_acc": float(balanced_accuracy_score(y_true, y_pred)),
         "val_macro_f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
         # labels= pins the 0..4 grade spacing even if a grade is absent from y_true and y_pred.
         "val_qwk": float(
             cohen_kappa_score(y_true, y_pred, weights="quadratic", labels=list(range(5)))
         ),
+        "val_kappa": float(cohen_kappa_score(y_true, y_pred, labels=list(range(5)))),
         "val_macro_auroc": macro_auroc,
         "val_referable_sensitivity": float(tp / max(tp + fn, 1)),
         "val_referable_specificity": float(tn / max(tn + fp, 1)),
         "val_referable_auroc": ref_auroc,
     }
-    if class_weights is not None:
+    if not losses.is_plain:
         metrics["val_train_objective"] = losses.objective
     report = classification_report(
         y_true,
@@ -243,7 +281,29 @@ def main() -> None:
     parser.add_argument("--warmup-ratio", type=float, default=0.1)
     parser.add_argument("--max-grad-norm", type=float, default=1.0)
     parser.add_argument("--class-weights", choices=["none", "balanced", "sqrt"], default="none")
-    parser.add_argument("--augment", choices=["none", "light"], default="none")
+    parser.add_argument(
+        "--loss",
+        choices=["ce", "focal"],
+        default="ce",
+        help="Training loss. --class-weights gives the per-class weights (focal alpha).",
+    )
+    parser.add_argument("--focal-gamma", type=float, default=2.0)
+    parser.add_argument(
+        "--augment",
+        choices=["none", "light"],
+        default="none",
+        help="light = horizontal flip, rotation +-15 deg, mild colour jitter, for every grade.",
+    )
+    parser.add_argument(
+        "--split-manifest",
+        type=Path,
+        default=None,
+        help="Frozen clean split (e.g. data/splits/eam_clean_v1.csv.gz) instead of the EAM folders.",
+    )
+    parser.add_argument(
+        "--id-registry", type=Path, default=Path("data/splits/eam_id_registry.csv.gz")
+    )
+    parser.add_argument("--eam-root", type=Path, default=Path("data/eam/augmented_resized_V2"))
     parser.add_argument(
         "--max-train-samples",
         type=int,
@@ -269,7 +329,11 @@ def main() -> None:
 
     set_seed(args.seed)
     device = torch.device(
-        "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        "cuda"
+        if torch.cuda.is_available()
+        else "mps"
+        if torch.backends.mps.is_available()
+        else "cpu"
     )
     amp_dtype = (
         torch.bfloat16
@@ -278,18 +342,35 @@ def main() -> None:
     )
     print(f"Device: {device} | AMP dtype: {amp_dtype} | Backbone: {args.backbone}")
 
-    splits = discover_eam_splits(args.eam_dir)
     processor = AutoImageProcessor.from_pretrained(args.backbone)
+    split_info: dict[str, str] = {}
+    if args.split_manifest is not None:
+        records = load_clean_split(args.split_manifest, args.id_registry, args.eam_root)
+        train_folder: Dataset = RecordDataset(records["train"])
+        val_folder: Dataset = RecordDataset(records["val"])
+        split_info = {
+            "split_manifest": args.split_manifest.name,
+            "split_manifest_sha256": sha256_file(args.split_manifest),
+            "id_registry_sha256": sha256_file(args.id_registry),
+        }
+        print(
+            f"Clean split {args.split_manifest.name} (sha256 {split_info['split_manifest_sha256'][:12]})"
+        )
+    else:
+        splits = discover_eam_splits(args.eam_dir)
+        train_folder = ImageFolder(splits["train"])
+        val_folder = ImageFolder(splits["val"])
+        check_grade_folders(train_folder.class_to_idx)
+        check_grade_folders(val_folder.class_to_idx)
 
-    train_folder = ImageFolder(splits["train"])
-    val_folder = ImageFolder(splits["val"])
-    check_grade_folders(train_folder.class_to_idx)
-    check_grade_folders(val_folder.class_to_idx)
-
-    train_indices = stratified_subsample_indices(train_folder.targets, args.max_train_samples, args.seed)
+    train_indices = stratified_subsample_indices(
+        train_folder.targets, args.max_train_samples, args.seed
+    )
     train_subset = Subset(train_folder, train_indices)
     sampled_targets = [train_folder.targets[i] for i in train_indices]
-    print(f"Train samples: {len(train_subset)} (full={len(train_folder)}) | Val samples: {len(val_folder)}")
+    print(
+        f"Train samples: {len(train_subset)} (full={len(train_folder)}) | Val samples: {len(val_folder)}"
+    )
 
     train_ds = HFTransformDataset(train_subset, processor=processor, augment=args.augment)
     val_ds = HFTransformDataset(val_folder, processor=processor, augment="none")
@@ -323,7 +404,12 @@ def main() -> None:
     cw = compute_class_weights(sampled_targets, args.class_weights)
     if cw is not None:
         cw = cw.to(device)
-    criterion = nn.CrossEntropyLoss(weight=cw)
+    focal_gamma = args.focal_gamma if args.loss == "focal" else 0.0
+    criterion: nn.Module = (
+        FocalLoss(gamma=focal_gamma, alpha=cw)
+        if args.loss == "focal"
+        else nn.CrossEntropyLoss(weight=cw)
+    )
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
     steps_per_epoch = max(1, math.ceil(len(train_loader) / args.grad_accum))
@@ -345,9 +431,12 @@ def main() -> None:
         config={
             **config,
             "device": str(device),
-            "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else str(device),
+            "device_name": torch.cuda.get_device_name(device)
+            if device.type == "cuda"
+            else str(device),
             "amp_dtype": str(amp_dtype),
             "torch_version": torch.__version__,
+            **split_info,
             "n_train": len(train_ds),
             "n_train_full": len(train_folder),
             "n_val": len(val_ds),
@@ -384,13 +473,17 @@ def main() -> None:
         t0 = time.perf_counter()
         model.train()
         optimizer.zero_grad(set_to_none=True)
-        epoch_losses = LossTracker(cw)
-        window_losses = LossTracker(cw)
+        epoch_losses = LossTracker(cw, focal_gamma)
+        window_losses = LossTracker(cw, focal_gamma)
         running_correct = 0
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
 
-        pbar = tqdm(enumerate(train_loader, start=1), total=len(train_loader), desc=f"Epoch {epoch}/{args.epochs}")
+        pbar = tqdm(
+            enumerate(train_loader, start=1),
+            total=len(train_loader),
+            desc=f"Epoch {epoch}/{args.epochs}",
+        )
         for step, (pixel_values, labels) in pbar:
             pixel_values = pixel_values.to(device, non_blocking=True)
             labels = labels.to(device, non_blocking=True)
@@ -426,7 +519,7 @@ def main() -> None:
                         "train/grad_clipped": float(grad_norm > args.max_grad_norm),
                         "train/epoch_progress": epoch - 1 + step / len(train_loader),
                     }
-                    if cw is not None:
+                    if not window_losses.is_plain:
                         step_payload["train/objective"] = window_losses.objective
                     run.log(step_payload)
                     window_losses.reset()
@@ -438,14 +531,14 @@ def main() -> None:
             torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else None
         )
         val_metrics, val_report, val_true, val_pred = evaluate_split(
-            model, val_loader, device, amp_dtype, cw
+            model, val_loader, device, amp_dtype, cw, focal_gamma
         )
         elapsed = time.perf_counter() - t0
 
         record = {
             "epoch": epoch,
             "train_loss": train_loss,
-            **({"train_objective": epoch_losses.objective} if cw is not None else {}),
+            **({"train_objective": epoch_losses.objective} if not epoch_losses.is_plain else {}),
             "train_acc": train_acc,
             "epoch_sec": elapsed,
             **val_metrics,
@@ -453,7 +546,8 @@ def main() -> None:
         history.append(record)
         print(
             f"Epoch {epoch:02d} | train_loss={train_loss:.4f} | val_loss={val_metrics['val_loss']:.4f} | "
-            f"acc={val_metrics['val_acc']:.4f} | f1={val_metrics['val_macro_f1']:.4f} | "
+            f"acc={val_metrics['val_acc']:.4f} | bacc={val_metrics['val_balanced_acc']:.4f} | "
+            f"f1={val_metrics['val_macro_f1']:.4f} | "
             f"qwk={val_metrics['val_qwk']:.4f} ({elapsed:.1f}s)"
         )
 
@@ -462,7 +556,11 @@ def main() -> None:
             payload = {
                 "epoch": epoch,
                 "epoch/train_loss": train_loss,
-                **({"epoch/train_objective": epoch_losses.objective} if cw is not None else {}),
+                **(
+                    {"epoch/train_objective": epoch_losses.objective}
+                    if not epoch_losses.is_plain
+                    else {}
+                ),
                 "epoch/train_acc": train_acc,
                 "epoch/lr_end": scheduler.get_last_lr()[0],
                 "epoch/time_sec": elapsed,
@@ -494,7 +592,9 @@ def main() -> None:
         else:
             epochs_no_improve += 1
             if epochs_no_improve >= args.patience:
-                print(f"Early stopping triggered after {args.patience} epochs without QWK improvement.")
+                print(
+                    f"Early stopping triggered after {args.patience} epochs without QWK improvement."
+                )
                 break
 
     with (args.output_dir / "training_history.json").open("w", encoding="utf-8") as f:
