@@ -1,0 +1,292 @@
+# SwinV2-tiny DR Grading — Results Summary (2026-12-05)
+
+Summary of the first training/evaluation cycle on the `gpu-swin-training` branch: dataset audit, smoke test,
+two full training runs (unweighted vs `sqrt`-weighted cross-entropy), evaluation with bootstrap confidence
+intervals, and a side-by-side comparison with the reference paper:
+
+> Isztl D, Spitznagel T, Somfai GM, Santos R (2026). *Compact vision models match domain-specific foundation
+> models for several retinal imaging classification tasks: A systematic benchmark.* PLoS One 21(8): e0356202.
+
+**Headline findings**
+
+1. On the paper's own metrics, our SwinV2-tiny run reproduces the paper: macro F1 0.709 vs 0.702, macro AUROC
+   0.923 vs 0.920, balanced accuracy 69.4% vs the paper's "top-1 accuracy" 69.6%.
+2. The paper's "top-1 accuracy" is most likely **balanced (macro-averaged) accuracy**, not standard accuracy
+   (our standard accuracy is 78.7%). See [§6.2](#62-metric-definition-check).
+3. The EAM dataset contains **51,318 offline-augmented copies (36% of files)** whose augmentation *type* differs
+   by grade and by split. The model learns the augmentation as a shortcut. On un-augmented images, validation
+   and test agree (QWK 0.731 vs 0.729); on all images they do not (Moderate NPDR recall 0.60 val vs 0.28 test).
+4. `sqrt` class weights did **not** help: both runs memorise the training subset (train loss → 0.01), where
+   loss weights have little effect. Unweighted cross-entropy was selected.
+5. External validation on IDRiD (516 images, never seen in training): QWK 0.765 [0.720, 0.803], referable-DR
+   sensitivity 0.855 / specificity 0.933.
+6. The current EAM split leaks: 14,229 EyePACS patients have their two eyes in different splits, and 1,226
+   source photographs appear in more than one split. A clean re-split is planned in
+   [`clean_split_plan.md`](clean_split_plan.md).
+
+---
+
+## 1. Dataset
+
+### 1.1 EAM (EyePACS + APTOS + Messidor unified, Kaggle `ascanipek/eyepacs-aptos-messidor-diabetic-retinopathy`)
+
+All files are 600×600 JPEGs under `data/eam/augmented_resized_V2/{train,val,test}/{0..4}/`.
+
+**All files (as provided — the split used by the runs below):**
+
+| Split | Total | % of all | Grade 0 No DR | Grade 1 Mild | Grade 2 Moderate | Grade 3 Severe | Grade 4 PDR |
+|---|---|---|---|---|---|---|---|
+| train | 115,241 | 80.2% | 55,162 (47.9%) | 18,470 (16.0%) | 24,198 (21.0%) | 7,936 (6.9%) | 9,475 (8.2%) |
+| val | 14,227 | 9.9% | 6,895 (48.5%) | 1,840 (12.9%) | 3,024 (21.3%) | 1,000 (7.0%) | 1,468 (10.3%) |
+| test | 14,201 | 9.9% | 6,896 (48.6%) | 1,862 (13.1%) | 2,999 (21.1%) | 978 (6.9%) | 1,466 (10.3%) |
+| **total** | **143,669** | | 68,953 (48.0%) | 22,172 (15.4%) | 30,221 (21.0%) | 9,914 (6.9%) | 12,409 (8.6%) |
+
+**Un-augmented (original) files only:**
+
+| Split | Total | Grade 0 | Grade 1 | Grade 2 | Grade 3 | Grade 4 |
+|---|---|---|---|---|---|---|
+| train | 73,862 | 55,162 | 3,700 | 12,100 | 995 | 1,905 |
+| val | 9,237 | 6,895 | 462 | 1,510 | 125 | 245 |
+| test | 9,252 | 6,896 | 465 | 1,513 | 127 | 251 |
+| **total** | **92,351** | 68,953 | 4,627 | 15,123 | 1,247 | 2,401 |
+
+**Composition**
+
+| Quantity | Count |
+|---|---|
+| Files | 143,669 |
+| Offline-augmented copies (filename suffix after `-600`, e.g. `-FA`, `-HB`, `-ALL`) | 51,318 (35.7%) |
+| Un-augmented files | 92,351 |
+| Unique source photographs (Gaussian-filtered `GF` variants merged with their original) | 88,763 |
+| Usable canonical images (one un-augmented image per source photo) | 88,710 |
+| EyePACS-named images (`<patient>_<left/right>`) | 85,049 canonical, 43,550 patients |
+| APTOS-named images (12-hex-digit ids) | 3,661 canonical (grade counts match the public APTOS-2019 set) |
+| Messidor images identifiable by filename | none found |
+| Grade labels conflicting between versions of one source photo | 0 |
+
+- Grade 0 has **no** augmented copies; minority grades were oversampled offline (Severe NPDR: ~9 copies per
+  original in train). The file-level imbalance is ~7:1, the true imbalance is **~63:1** (grade 0 vs grade 3).
+- Augmentation types are grade- and split-specific, e.g. grade 2 uses `-ALL` in train/val but `-HBF` in test,
+  and `-HBF` occurs in train only for grade 3.
+
+**Leakage in the provided split**
+
+| Check | Result |
+|---|---|
+| Source photos with versions in more than one split | 1,226 (mostly APTOS `GF` variants) |
+| Val / test images whose source photo is also in train | ≥ 996 (7.0%) / ≥ 974 (6.9%) |
+| EyePACS patients with eyes in different splits | 14,229 of 43,550 |
+| EyePACS test images whose patient's other eye is in train | 9,548 of 12,521 (76%) |
+
+### 1.2 IDRiD Disease Grading (external validation)
+
+Zenodo record 17219542, MD5 verified (`b9239a4b956021a1cf0225522f11f58f`), 516 images = 413 official train +
+103 official test, all used as an external cohort (never trained on).
+
+| Grade 0 | Grade 1 | Grade 2 | Grade 3 | Grade 4 |
+|---|---|---|---|---|
+| 168 (32.6%) | 25 (4.8%) | 168 (32.6%) | 93 (18.0%) | 62 (12.0%) |
+
+---
+
+## 2. Metric definitions
+
+Notation: *y* = true ICDR grade (0–4), *ŷ* = predicted grade (argmax of probabilities), *n* = number of
+images, *K* = 5 classes. Referable DR = grade ≥ 2 (moderate NPDR or worse).
+
+| Metric | Definition | Range / reading |
+|---|---|---|
+| **Accuracy** | Fraction of images with *ŷ = y*. Dominated by the majority class (grade 0 ≈ 48% of EAM files, 76% of originals). | 0–1, higher is better |
+| **Balanced accuracy** | Mean of per-class recall: (1/K) Σ_k TP_k / (TP_k + FN_k). Equals macro-averaged accuracy. Chance level = 1/K = 0.2. | 0–1 |
+| **Per-class recall (sensitivity)** | TP_k / (TP_k + FN_k): share of grade-*k* images predicted as grade *k*. | 0–1 |
+| **Macro F1** | Unweighted mean over classes of F1_k = 2·TP_k / (2·TP_k + FP_k + FN_k) (harmonic mean of precision and recall). | 0–1 |
+| **Macro AUROC (one-vs-rest)** | For each grade *k*, area under the ROC curve of *P(k)* separating grade *k* from all others; unweighted mean over the 5 grades. Threshold-free ranking quality. | 0.5 = chance, 1 = perfect |
+| **Cohen's kappa (unweighted)** | κ = (p_o − p_e) / (1 − p_e): observed agreement *p_o* corrected for chance agreement *p_e* (from the row/column marginals of the confusion matrix). Every disagreement counts the same. | −1 to 1, 0 = chance |
+| **Quadratic weighted kappa (QWK)** | κ_w = 1 − Σ w_ij O_ij / Σ w_ij E_ij with weights w_ij = (i − j)² / (K − 1)², *O* = observed confusion matrix, *E* = outer product of marginals / n. Ordinal: calling grade 0 "grade 4" costs 16× more than calling it "grade 1". Standard DR-grading metric (Kaggle EyePACS); our model-selection metric. | −1 to 1 |
+| **Referable-DR sensitivity** | Among images with *y ≥ 2*, the fraction predicted *ŷ ≥ 2*. | 0–1 |
+| **Referable-DR specificity** | Among images with *y < 2*, the fraction predicted *ŷ < 2*. | 0–1 |
+| **Referable-DR AUROC** | AUROC of *P(grade ≥ 2) = P(2)+P(3)+P(4)* for the binary referable/non-referable task. | 0.5–1 |
+| **Cross-entropy / NLL (loss)** | −(1/n) Σ log *P(y_i)*: penalises confident wrong predictions. `val/loss` and `train/loss` are always unweighted. | 0 = perfect; ln 5 = 1.609 for a uniform guess |
+| **ECE (expected calibration error)** | Predictions binned by confidence (15 equal-width bins); ECE = Σ_b (n_b/n)·\|accuracy_b − confidence_b\|. Measures whether "80% confident" means right 80% of the time. | 0 = perfectly calibrated |
+| **Temperature scaling** | Calibrated probabilities = softmax(logits / T); T fitted on EAM val by minimising NLL. T > 1 means the model was overconfident. Does not change *ŷ*. | T = 1: no change |
+| **95% bootstrap CI** | Resample the cohort's images with replacement 2,000 times (seed 42), recompute the metric each time, report the 2.5th–97.5th percentiles. Per-image resampling (no patient ids), so slightly optimistic. | |
+| **Paired bootstrap difference** | Same resampled image sets for both models; CI of (model B − model A). If the CI excludes 0, the difference is unlikely to be sampling noise of the evaluation set (training-seed noise is not covered). | |
+
+---
+
+## 3. What was done (chronological)
+
+| Step | Outcome |
+|---|---|
+| Smoke test (2,000 images, 2 epochs) | Pipeline works end to end on the RTX 4090 (bf16, ~7.3 it/s, checkpointing, W&B online). Unit tests 9/9. |
+| Bootstrap confidence intervals | `src/metrics.py` (`scalar_metrics`, `bootstrap_ci`), wired into `scripts/evaluate_model.py`, `eval_summary.json` and W&B (`<metric>_ci_low/high`). Flags `--n-bootstrap/--ci-level/--bootstrap-seed`. 2,000 resamples of the 14k-image test set ≈ 15 s. Committed in `67651a8`. |
+| QWK verification | Matches an independent textbook (Kaggle) implementation and sklearn to 1e-16 on 500 random cohorts; 1 / −1 / ≈0 for perfect / reversed / random predictions. Hardened: training-time QWK now pins `labels=0..4` (sklearn's default collapses the grade spacing when a grade is absent from both labels and predictions); guard that folder `k` maps to class index `k`. |
+| Loss logging | `val/loss` and `train/loss` are always unweighted cross-entropy so runs with different class weights are comparable; the weighted objective is logged separately (`*/train_objective`). |
+| Evaluation crash fix | `evaluate_model.py` exited with code 132 (Tk backend under WSLg); matplotlib forced to the `Agg` backend. |
+| Runs 1 and 2 | See §4. |
+| Shortcut analysis | See §5. |
+| Paper comparison | See §6. |
+
+Unit tests: 32 passing (`uv run pytest -q tests`).
+
+---
+
+## 4. Training runs
+
+### 4.1 Setup
+
+| Setting | Our runs | Paper |
+|---|---|---|
+| Backbone | `microsoft/swinv2-tiny-patch4-window8-256` (27.6M), ImageNet pretrained | same |
+| Training images | **30,000-file stratified subsample** of the 115,241 train files (incl. augmented copies) | all train images (80% of 143,669) |
+| Epochs | 15, early-stopping patience 5 (not triggered) | 100, no early stopping |
+| Checkpoint selection | best validation **QWK** | best validation **accuracy** |
+| Optimiser / schedule | AdamW lr 4e-4, wd 0.05, cosine, 10% warmup, grad-clip 1.0 | same |
+| Effective batch | 256 (64 × 4 accumulation), bf16 | 256, bf16 |
+| Augmentation | none (resize, center crop, normalise) | same |
+| Loss | run 1: unweighted CE; run 2: CE with `sqrt` inverse-frequency weights [0.54, 0.93, 0.81, 1.42, 1.30] | unweighted CE |
+| Seed / hardware | 42, RTX 4090 (~74 s/epoch, ~19 min/run) | 42, RTX PRO 6000 |
+
+> **Deviation from the paper:** the runs used the guide's fast-MVP option (`--max-train-samples 30000`), i.e.
+> 26% of the training files and 15 instead of 100 epochs. This was chosen for turnaround time and was not
+> flagged clearly enough when the runs were launched. Full-data training is part of the clean-split plan.
+
+### 4.2 Learning curves (validation, all EAM val files)
+
+| Epoch | Run 1 train loss | Run 1 val loss | Run 1 val QWK | Run 2 train loss | Run 2 val loss | Run 2 val QWK |
+|---|---|---|---|---|---|---|
+| 1 | 0.985 | 0.777 | 0.761 | 0.997 | 0.763 | 0.802 |
+| 4 | 0.519 | **0.659** | 0.820 | 0.526 | **0.681** | 0.819 |
+| 8 | 0.154 | 0.993 | 0.828 | 0.159 | 0.940 | 0.828 |
+| 13 | 0.016 | 1.555 | **0.847** | 0.017 | 1.633 | 0.836 |
+| 15 | 0.010 | 1.617 | 0.846 | 0.011 | 1.707 | **0.841** |
+
+Both runs memorise the 30k subset: validation loss is lowest at epoch 4 and then rises, while QWK keeps
+creeping up. The selected checkpoints are strongly overconfident (temperature T = 4.17, val ECE 0.177 → 0.015
+after scaling).
+
+### 4.3 Run 1 vs run 2 (EAM val, all files, n = 14,227)
+
+Differences are paired bootstrap 95% CIs (sqrt − unweighted).
+
+| Metric | Run 1 unweighted (epoch 13) | Run 2 `sqrt` (epoch 15) | Difference [95% CI] |
+|---|---|---|---|
+| QWK | **0.847** | 0.840 | −0.007 [−0.012, −0.001] |
+| Accuracy | 0.787 | 0.787 | 0.000 [−0.006, +0.005] |
+| Balanced accuracy | 0.694 | 0.683 | |
+| Macro F1 | 0.709 | 0.703 | −0.005 [−0.014, +0.003] |
+| Macro AUROC | 0.923 | 0.920 | −0.003 [−0.006, −0.001] |
+| Referable sensitivity | 0.779 | 0.790 | +0.012 [+0.004, +0.020] |
+| Referable specificity | 0.956 | 0.953 | −0.004 [−0.008, +0.001] |
+| Recall grade 1 / 2 / 3 / 4 | 0.65 / 0.60 / 0.55 / 0.72 | 0.65 / 0.64 / 0.49 / 0.68 | grade 3: −0.059 [−0.086, −0.032] |
+
+**Decision:** unweighted CE (run 1). `sqrt` weights shifted predictions toward Moderate NPDR but cost Severe
+and PDR recall. With the training set memorised, loss weights barely change the converged model. One seed per
+run, so training-seed variance is not covered by these CIs.
+
+### 4.4 Selected model (run 1) on held-out cohorts
+
+Temperature-scaled probabilities (T = 4.17, fitted on EAM val). 95% bootstrap CIs.
+
+| Metric | EAM test, all files (n = 14,201) | EAM test, originals only (n = 9,252) | IDRiD external (n = 516) |
+|---|---|---|---|
+| Accuracy | 0.703 [0.695, 0.710] | 0.829 [0.821, 0.836] | 0.556 [0.512, 0.599] |
+| Balanced accuracy | 0.596 | — | 0.492 |
+| Macro F1 | 0.584 [0.574, 0.594] | 0.555 [0.533, 0.577] | 0.476 [0.429, 0.519] |
+| Macro AUROC | 0.856 [0.852, 0.861] | 0.869 [0.861, 0.877] | 0.841 [0.816, 0.864] |
+| Cohen's kappa | 0.559 [0.549, 0.569] | — | 0.411 |
+| QWK | 0.832 [0.825, 0.839] | 0.729 [0.711, 0.745] | 0.765 [0.720, 0.803] |
+| Referable sensitivity | 0.680 [0.668, 0.692] | 0.644 [0.622, 0.664] | 0.855 [0.815, 0.890] |
+| Referable specificity | 0.949 [0.944, 0.953] | 0.971 [0.967, 0.975] | 0.933 [0.892, 0.966] |
+| Referable AUROC | 0.916 [0.912, 0.921] | — | 0.954 [0.937, 0.969] |
+| ECE after scaling | 0.088 [0.081, 0.095] | — | 0.191 [0.156, 0.235] |
+| Recall grade 0–4 | 0.96 / 0.52 / 0.28 / 0.46 / 0.76 | 0.96 / 0.17 / 0.52 / 0.35 / 0.62 | 0.67 / 0.44 / 0.68 / 0.25 / 0.42 |
+
+Inference: 10.3 ms p50 / 12.8 ms p95 per image on the RTX 4090, 142 MB peak VRAM.
+
+---
+
+## 5. The augmentation shortcut
+
+| Recall of the selected model | Val augmented copies | Val originals | Test augmented copies | Test originals |
+|---|---|---|---|---|
+| Grade 1 Mild | 0.83 | 0.14 | 0.64 | 0.17 |
+| Grade 2 Moderate | 0.65 (`-ALL`, same type as train) | 0.55 | **0.04** (`-HBF`, a grade-3 type in train) | 0.52 |
+| Grade 3 Severe | 0.57 | 0.38 | 0.47 | 0.35 |
+| Grade 4 PDR | 0.74 | 0.59 | 0.79 | 0.62 |
+
+- Of the 1,486 augmented grade-2 test images, 895 are predicted grade 1 and 307 grade 3: the model recognises
+  the augmentation, not the lesions.
+- Because grade 0 is never augmented, "looks augmented" alone means "not grade 0", which inflates minority
+  recall on augmented copies and hides that real Mild NPDR is recognised only ~15% of the time.
+- On originals only, val and test agree (QWK 0.731 vs 0.729) and the two loss options are indistinguishable
+  (0.731 vs 0.725). These are the honest EAM estimates; IDRiD is the honest external estimate.
+
+---
+
+## 6. Comparison with the paper
+
+### 6.1 Side by side (EAM validation set, as reported by the paper)
+
+| Metric | Paper SwinV2-tiny | Paper best (RETFound-DINOv2-CFP, 303M) | Ours, run 1 (val, all files) | Same definition? |
+|---|---|---|---|---|
+| "Top-1 accuracy" | 69.61% | 71.15% | 78.70% standard / **69.43% balanced** | ⚠️ paper value is most likely balanced accuracy |
+| Macro F1 | 0.7020 | 0.6998 | **0.7085** | ✅ |
+| Macro AUROC | 0.9202 | 0.9323 | **0.9230** | ✅ (OvR vs OvO not stated in the paper) |
+| Cohen's kappa | only shown as kappa-per-parameter bars (Fig 2), no value | — | 0.683 (unweighted) | ⚠️ no number to compare |
+| QWK | not reported | — | 0.847 | ⚠️ not in the paper |
+| Test-set / external results | none | none | EAM test + IDRiD (§4.4) | — |
+
+### 6.2 Metric definition check
+
+1. **Accuracy.** Our F1 and AUROC match the paper within 0.007, but our standard accuracy is 9 points higher.
+   Our balanced accuracy (69.43%) is within 0.2 points of the paper's 69.61%. The paper's Methods state
+   "We report macro-averaged metrics per model: top-1 validation accuracy, macro-averaged AUROC, macro-averaged
+   F1-score, and Cohen's Kappa", i.e. accuracy is listed among the macro-averaged metrics. Macro-averaged
+   accuracy is balanced accuracy (e.g. torchmetrics `MulticlassAccuracy` averages per class by default). Not
+   provable without the paper's code, but it is the only reading consistent with all three reported numbers.
+2. **Kappa.** The paper cites Cohen (1960), the unweighted, nominal-scale kappa. It does not report QWK, the
+   standard ordinal DR metric we use for model selection.
+3. **AUROC.** Macro-averaged in both; the paper does not say one-vs-rest or one-vs-one.
+4. **Selection bias.** The paper reports the best validation accuracy over 100 epochs on the same set used to
+   pick the epoch, with no test set. Our validation numbers have the same optimism (best-QWK epoch); our test
+   and IDRiD numbers do not.
+
+### 6.3 Other discrepancies
+
+| Paper statement | What the data shows |
+|---|---|
+| "Severe NPDR class: 8.22%" | Severe NPDR is 6.9%. 8.22% is exactly the **Proliferative DR** share of the provided `train` folder (9,475 / 115,241); the abstract's "most severe class ... 8%" also refers to PDR. |
+| "stratified split 80/10/10" | The provided folders are 80.2/9.9/9.9 but not class-stratified (Mild 16.0% train vs 12.9% val; PDR 8.2% vs 10.3%). The 8.22% figure suggests the paper used these folders. No grouping by source photo or patient is described. |
+| "143,669 fundus images" | 51,318 (36%) are offline-augmented copies; ~88.8k unique photographs. Not mentioned. True imbalance ~63:1, not ~7:1. |
+| Validation accuracy as the result | Includes augmented images carrying the grade-specific shortcut (§5); EyePACS fellow eyes span splits. |
+| "1.54 pp accuracy gain ≈ 15 more correctly classified patients per 1,000 at ~5% referable DR" | Mixes a 5-class (likely balanced) accuracy with a binary referable base rate; the arithmetic does not follow. |
+| Limitations: "no calibration" | Confirmed relevant: our SwinV2-tiny needs T = 4.2 (strongly overconfident). |
+| Limitations: "no external validation" | Addressed here with IDRiD: QWK 0.765, balanced accuracy 0.49 (vs 0.69 on EAM val). |
+| Limitations: focal loss / ordinal losses not tried | `sqrt`-weighted CE tried here, no gain in the memorisation regime; focal loss deferred to the clean split. |
+
+---
+
+## 7. Limitations of these results
+
+- 30k training subset, 15 epochs, one seed per configuration.
+- EAM val/test leak (patients, source photos) and carry the augmentation shortcut; only the originals-only and
+  IDRiD numbers are free of the shortcut, and only IDRiD is free of patient leakage.
+- Bootstrap CIs resample images, not patients.
+- The paper's metric definitions are inferred from its text, not its code.
+
+## 8. Next steps
+
+See [`clean_split_plan.md`](clean_split_plan.md): canonical un-augmented images, grouping by source photo and
+EyePACS patient, stratified 80/10/10, on-the-fly augmentation for all grades, then unweighted vs weighted/focal
+runs on the full clean training set, reporting balanced accuracy, unweighted kappa and QWK.
+
+## Artefacts
+
+| Item | Location |
+|---|---|
+| Checkpoints | `models/swinv2_dr_ce` (selected), `models/swinv2_dr_ce_sqrt` |
+| Evaluation summary | `models/swinv2_dr_ce/eval_summary.json`, `calibration.json`, confusion/reliability PNGs |
+| Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log` |
+| W&B project `dr-grading-swinv2` | runs `ce-unweighted` (u1h21b9m), `ce-sqrt-weights` (ky6acpyp), `ce-unweighted-eval` (becfqzw1) |
+| Decision log | `docs/llm_prompts_log.md` entries 012–015 |
