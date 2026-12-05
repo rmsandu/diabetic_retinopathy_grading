@@ -17,6 +17,7 @@ artifacts/
 *.safetensors
 *.pth
 *.pt
+*.jpg
 
 # OS, secrets & credentials
 .DS_Store

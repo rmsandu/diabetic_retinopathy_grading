@@ -14,10 +14,13 @@ git checkout gpu-swin-training
 # Install uv if not present (installs to ~/.local/bin)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Keep uv's wheel cache on the Windows drive: torch + CUDA libs are ~6 GB and the WSL root
-# disk is small. Add these two lines to ~/.bashrc so every `uv` call uses them.
-export UV_CACHE_DIR=/mnt/c/Users/Raluca/.cache/uv
-export UV_LINK_MODE=copy   # cache and .venv can't hardlink across WSL/NTFS boundaries
+# Keep uv's package cache on the Windows drive (torch + CUDA libs are ~6 GB and the WSL
+# root disk is small). User-level uv config applies to every uv call, interactive or not.
+mkdir -p ~/.config/uv
+cat > ~/.config/uv/uv.toml <<'TOML'
+cache-dir = "/mnt/c/Users/<windows-user>/.cache/uv"
+link-mode = "copy"   # hardlinks from cache into .venv often fail on /mnt/c
+TOML
 
 # Sync Python 3.12 + training/dev/explainability extras into ./.venv (~7 GB)
 uv sync --extra train --extra dev --extra explain
