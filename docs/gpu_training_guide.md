@@ -7,23 +7,18 @@ Run this guide on your **Windows + WSL2 (Ubuntu) NVIDIA RTX 4090 (24/25 GB VRAM)
 ## 1. Environment Setup (WSL2)
 
 ```bash
-git clone <YOUR_REPO_URL> retina_DR
-cd retina_DR
+# Keep the repo, data and checkpoints on the WSL filesystem (~/...), not under /mnt/c:
+# reading many small images through /mnt/c is several times slower.
+mkdir -p ~/develop && cd ~/develop
+git clone <YOUR_REPO_URL> diabetic_retinopathy_grading
+cd diabetic_retinopathy_grading
 git checkout gpu-swin-training
 
 # Install uv if not present (installs to ~/.local/bin)
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Keep uv's package cache on the Windows drive (torch + CUDA libs are ~6 GB and the WSL
-# root disk is small). User-level uv config applies to every uv call, interactive or not.
-mkdir -p ~/.config/uv
-cat > ~/.config/uv/uv.toml <<'TOML'
-cache-dir = "/mnt/c/Users/<windows-user>/.cache/uv"
-link-mode = "copy"   # hardlinks from cache into .venv often fail on /mnt/c
-TOML
-
-# Sync Python 3.12 + training/dev/explainability extras into ./.venv (~7 GB)
-uv sync --extra train --extra dev --extra explain
+# Sync a uv-managed Python 3.12 + training/dev/explainability extras into ./.venv (~7 GB)
+uv sync --managed-python --extra train --extra dev --extra explain
 ```
 
 > On Linux, `torch`/`torchvision` are pinned to the PyTorch **CUDA 12.6** wheel index
