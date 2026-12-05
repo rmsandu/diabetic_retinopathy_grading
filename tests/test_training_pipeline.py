@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import zipfile
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
-from scripts.download_data import discover_eam_splits, load_idrid_records
+from scripts import download_data
+from scripts.download_data import (
+    discover_eam_splits,
+    load_idrid_records,
+    validate_idrid_counts,
+    verify_md5,
+)
 from scripts.train_swin import stratified_subsample_indices
 from src.calibration import assess_uncertainty, compute_ece, fit_temperature, softmax_np
 
@@ -101,3 +110,43 @@ def test_load_idrid_records_parses_csv_and_images(tmp_path: Path) -> None:
     assert by_id["train_IDRiD_001"]["dme_grade"] == 1
     assert by_id["test_IDRiD_001"]["dr_grade"] == 4
     assert by_id["test_IDRiD_001"]["split"] == "test"
+
+
+def test_verify_md5_accepts_match_and_rejects_mismatch(tmp_path: Path) -> None:
+    f = tmp_path / "archive.zip"
+    f.write_bytes(b"idrid payload")
+    good = hashlib.md5(b"idrid payload").hexdigest()
+    verify_md5(f, good)
+    verify_md5(f, good.upper())
+    with pytest.raises(RuntimeError, match="MD5 mismatch"):
+        verify_md5(f, "0" * 32)
+    with pytest.raises(RuntimeError, match="checksum"):
+        verify_md5(f, None)
+
+
+def test_validate_idrid_counts_requires_official_split() -> None:
+    ok = [{"split": "train"}] * 413 + [{"split": "test"}] * 103
+    validate_idrid_counts(ok)
+    with pytest.raises(RuntimeError, match="Unexpected IDRiD image counts"):
+        validate_idrid_counts(ok[:-1])
+    with pytest.raises(RuntimeError, match="Unexpected IDRiD image counts"):
+        validate_idrid_counts([{"split": "train"}] * 516)
+
+
+def test_download_idrid_rejects_corrupt_archive_before_extracting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_download(url: str, dest: Path) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest, "w") as zf:
+            zf.writestr("B. Disease Grading/marker.txt", "x")
+
+    monkeypatch.setattr(
+        download_data,
+        "get_idrid_zip_url",
+        lambda: ("https://example.invalid/zip", "B. Disease Grading.zip", "0" * 32),
+    )
+    monkeypatch.setattr(download_data, "_stream_download", fake_download)
+    with pytest.raises(RuntimeError, match="MD5 mismatch"):
+        download_data.download_idrid(tmp_path)
+    assert not (tmp_path / "idrid" / "B. Disease Grading").exists()

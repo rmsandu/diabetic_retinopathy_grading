@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,8 @@ from PIL import Image
 ZENODO_IDRID_API = "https://zenodo.org/api/records/17219542"
 KAGGLE_EAM_DATASET = "ascanipek/eyepacs-aptos-messidor-diabetic-retinopathy"
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+# Official IDRiD Disease Grading split sizes (Porwal et al., 2018).
+EXPECTED_IDRID_COUNTS = {"train": 413, "test": 103}
 
 
 def _stream_download(url: str, dest: Path) -> None:
@@ -37,18 +40,50 @@ def _stream_download(url: str, dest: Path) -> None:
         print()
 
 
-def get_idrid_zip_url() -> tuple[str, str]:
-    """Query Zenodo API for the IDRiD 'B. Disease Grading.zip' download URL."""
+def get_idrid_zip_url() -> tuple[str, str, str | None]:
+    """Query Zenodo for the IDRiD 'B. Disease Grading.zip' (download URL, file name, expected MD5)."""
     resp = requests.get(ZENODO_IDRID_API, timeout=30)
     resp.raise_for_status()
     files = resp.json().get("files", [])
     for entry in files:
         key = str(entry.get("key", ""))
         if "disease grading" in key.lower() and key.lower().endswith(".zip"):
-            return entry["links"]["self"], key
+            checksum = str(entry.get("checksum", ""))
+            md5 = checksum.split(":", 1)[1] if checksum.startswith("md5:") else None
+            return entry["links"]["self"], key, md5
     raise RuntimeError(
         f"Could not find Disease Grading zip in Zenodo record 17219542. Files: {[f.get('key') for f in files]}"
     )
+
+
+def file_md5(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    """Return the hex MD5 digest of a file, read in chunks."""
+    digest = hashlib.md5()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(chunk_size), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def verify_md5(path: Path, expected_md5: str | None) -> None:
+    """Raise if the file's MD5 does not match the checksum published by Zenodo."""
+    if not expected_md5:
+        raise RuntimeError(f"Zenodo did not publish an MD5 checksum for {path.name}; refusing to trust it.")
+    actual = file_md5(path)
+    if actual != expected_md5.lower():
+        raise RuntimeError(
+            f"MD5 mismatch for {path}: expected {expected_md5}, got {actual}. "
+            "The download is corrupt or the Zenodo record changed; delete the file and re-run with --force."
+        )
+
+
+def validate_idrid_counts(records: list[dict]) -> None:
+    """Raise unless the parsed records match the official 413 train / 103 test split."""
+    counts = Counter(r["split"] for r in records)
+    if dict(counts) != EXPECTED_IDRID_COUNTS:
+        raise RuntimeError(
+            f"Unexpected IDRiD image counts {dict(counts)}; expected {EXPECTED_IDRID_COUNTS}."
+        )
 
 
 def load_idrid_records(idrid_root: Path) -> list[dict]:
@@ -106,25 +141,29 @@ def load_idrid_records(idrid_root: Path) -> list[dict]:
 
 
 def download_idrid(data_dir: Path, force: bool = False) -> list[dict]:
-    """Download and extract IDRiD Disease Grading archive from Zenodo."""
+    """Download, checksum-verify and extract the IDRiD Disease Grading archive from Zenodo."""
     idrid_dir = data_dir / "idrid"
     existing = load_idrid_records(idrid_dir)
     if existing and not force:
+        validate_idrid_counts(existing)
         print(f"IDRiD already present at {idrid_dir} ({len(existing)} images).")
         return existing
 
-    url, filename = get_idrid_zip_url()
+    url, filename, expected_md5 = get_idrid_zip_url()
     zip_path = idrid_dir / filename.replace(" ", "_")
     if force or not zip_path.exists():
         print(f"Fetching {filename} from Zenodo...")
         _stream_download(url, zip_path)
+    verify_md5(zip_path, expected_md5)
+    print(f"MD5 verified: {expected_md5}")
 
     print(f"Extracting {zip_path.name} into {idrid_dir}...")
     with zipfile.ZipFile(zip_path, "r") as zf:
         zf.extractall(idrid_dir)
 
     records = load_idrid_records(idrid_dir)
-    print(f"Verified {len(records)} IDRiD disease grading images.")
+    validate_idrid_counts(records)
+    print(f"Verified {len(records)} IDRiD disease grading images (413 train / 103 test).")
     return records
 
 

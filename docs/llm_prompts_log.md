@@ -61,3 +61,51 @@ python3 scripts/log_prompt.py \
 - **Adopted:** Shared artifact contract (src/constants.py, src/calibration.py) on main; disjoint branches gpu-swin-training and streamlit-clinical-review; HuggingFace AutoImageProcessor + calibration.json drop-in contract
 - **Modified:** Added explicit demo_fallback mode in DRModelService so Mac UI is testable before 4090 weights arrive without silent fake confidence
 - **Discarded:** Modifying pyproject.toml separately per branch (finalized requests dependency on main first to prevent merge conflicts)
+
+### Entry 004 — 2026-12-05T14:59:04+01:00
+- **Phase:** Model Validation Planning
+- **Tool / Model:** Claude Code (Remote Control)
+- **Prompt:** `do we know how good are these random fine-tuned models from the internet or on which data they have been trained and validated? if i fine-tune my own swin model on which dataset should I fine-tune it? how can I verify myself?`
+- **Adopted:** Fine-tune SwinV2-tiny (microsoft/swinv2-tiny-patch4-window8-256) on the paper's EAM dataset (EyePACS+APTOS+Messidor, 143,669 images, ICDR 0-4) with the paper's recipe; keep IDRiD Disease Grading (516 images, not in EAM) as a fully external test set; report held-out EAM test metrics separately from validation; verification = quadratic weighted kappa, macro F1/AUROC, confusion matrix, referable-DR (grade>=2) sensitivity/specificity with bootstrap 95% CIs, calibration (ECE + reliability plot, temperature scaling fitted on EAM val only), per-source-dataset breakdown, near-duplicate check (perceptual hash) between EAM and IDRiD, Grad-CAM spot checks, sanity check vs paper's 69.61% SwinV2-tiny DR accuracy.
+- **Modified:** Corrected earlier assistant advice that proposed the community ClementP/FundusDRGrading-swinv2_base checkpoint as a no-fine-tune starting point: it was trained on IDRiD (so cannot be externally validated on IDRiD), its model card gives self-reported kappa with unstated splits and no documented preprocessing or class mapping. Also flagged that the paper selects the best epoch on the same validation set it reports (optimistic) and splits EAM per image, not per patient.
+- **Discarded:** Using ClementP (or other unverified Hugging Face DR checkpoints) as the primary model; kept at most as an optional baseline evaluated only on data it never saw. Messidor-2 as an external test set, because it is already inside EAM.
+
+### Entry 005 — 2026-12-05T15:03:43+01:00
+- **Phase:** Model Validation Planning
+- **Tool / Model:** Claude Code (Remote Control)
+- **Prompt:** `why not IDRiD (Zenodo) + EAM (Kaggle) dataset for training?`
+- **Adopted:** Primary model: train on EAM only, keep all 516 IDRiD Disease Grading images as an untouched external test set (and as the demo set, so the UI never shows predictions on training images). Optional ablation: second model fine-tuned on EAM + IDRiD official training split (413), both models compared on the IDRiD official test split (103), to quantify the benefit of local/target-domain data.
+- **Modified:** Suggested combined training only as a clearly separated experiment, using IDRiD's official train/test split, instead of pooling all IDRiD images into training.
+- **Discarded:** Pooling all of IDRiD into training: adds <0.4% more images, removes the only external validation cohort (the paper's own stated limitation), and would make the IDRiD-based demo show inflated predictions on images the model has already seen.
+
+### Entry 006 — 2026-12-05T15:04:56+01:00
+- **Phase:** Model Validation Planning
+- **Tool / Model:** Claude Code (Remote Control)
+- **Prompt:** `what is the difference between messidor2 and messidor?`
+- **Adopted:** Treat both Messidor and Messidor-2 as unusable for external validation of an EAM-trained model: Messidor-2 is in EAM and contains 1,058 of the original Messidor images.
+- **Modified:** Flagged as an open check: confirm which Messidor version EAM uses and that IDRiD has no overlap (perceptual-hash check).
+- **Discarded:** Original Messidor as a test set (0-3 non-ICDR scale and overlaps Messidor-2).
+
+### Entry 007 — 2026-12-05T15:15:42+01:00
+- **Phase:** Model Validation Planning
+- **Tool / Model:** Claude Code (Remote Control)
+- **Prompt:** `elaborate on: the paper uses Messidor-2 for its DME task together with IDRiD. So what datasets/data and split has the paper used to fine-tune SwinV2 for DR?`
+- **Adopted:** Reproduce the paper's DR setup: EAM only (143,669 images, ICDR 0-4), stratified 80/10/10 (~114.9k/14.4k/14.4k), microsoft/swinv2-tiny-patch4-window8-256, AdamW lr 4e-4, cosine + 10% warmup, wd 0.05, clip 1.0, eff. batch 256, bf16, seed 42, resize+center crop+normalize, unweighted CE. Benchmark target: val acc 69.61%, macro AUROC 0.9202, macro F1 0.7020. Additionally report the untouched 10% EAM test split, which the paper does not report.
+- **Modified:** Clarified that IDRiD (Zenodo) and Messidor-2 (Kaggle) were used by the paper only for the separate 3-class DME task, not for DR; so IDRiD DR grades are unseen by the paper's DR pipeline and valid for external testing.
+- **Discarded:** None.
+
+### Entry 008 — 2026-12-05T15:31:36+01:00
+- **Phase:** Data Verification
+- **Tool / Model:** Claude Code (Remote Control)
+- **Prompt:** `check if the download script downloads the right data`
+- **Adopted:** Verified scripts/download_idrid.py: Zenodo record 17219542 (the paper's IDRiD source, CC BY 4.0) -> 'B. Disease Grading.zip'; local zip MD5 matches Zenodo (b9239a4b956021a1cf0225522f11f58f); 413 train + 103 test images, labels match official IDRiD grade distribution; parser yields 516 records with 0 split/path mismatches; SQLite has 516 images.
+- **Modified:** Proposed (not applied) fixes: verify MD5 after download; detect split from the IDRiD folder name relative to the dataset root instead of the absolute path (a parent dir containing 'test' would mislabel every image); drop the cross-split fallback lookup; assert expected counts 413/103.
+- **Discarded:** None.
+
+### Entry 009 — 2026-12-05T16:51:38+01:00
+- **Phase:** Data Verification
+- **Tool / Model:** Claude Code (Remote Control)
+- **Prompt:** `implement 2 and 3 and commit (2: verify the Zenodo MD5 after download; 3: assert official IDRiD counts 413 train / 103 test)`
+- **Adopted:** Added file_md5/verify_md5 (checks against the md5 Zenodo publishes in the record API; fails before extraction on mismatch or missing checksum) and validate_idrid_counts (fails unless exactly 413 train / 103 test) to both IDRiD downloaders: scripts/download_data.py (gpu-swin-training) and scripts/download_idrid.py (streamlit-clinical-review). Unit tests for both checks plus a mocked corrupt-download test. Verified the real local zip passes (md5 b9239a4b956021a1cf0225522f11f58f) and 516 records validate.
+- **Modified:** Count check also runs on the cached 'already present' path, not only after a fresh download.
+- **Discarded:** Fix 1 (path-based train/test detection) not requested; left for later. Did not reformat unrelated pre-existing long lines.
