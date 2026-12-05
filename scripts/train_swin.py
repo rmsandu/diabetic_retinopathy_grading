@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 import torch
-import torch.nn as nn
 from PIL import Image
 from sklearn.metrics import (
     accuracy_score,
@@ -21,9 +20,9 @@ from sklearn.metrics import (
     f1_score,
     roc_auc_score,
 )
+from torch import nn
 from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import transforms
-from torchvision.datasets import ImageFolder
 from tqdm import tqdm
 from transformers import (
     AutoImageProcessor,
@@ -34,6 +33,7 @@ from transformers import (
 from scripts.download_data import discover_eam_splits
 from src import tracking
 from src.constants import DEFAULT_BACKBONE, ICDR_LABELS, REFERABLE_DR_THRESHOLD
+from src.eam_data import add_eam_filter_args, load_eam_split
 
 
 def set_seed(seed: int) -> None:
@@ -111,6 +111,37 @@ def compute_class_weights(targets: list[int], mode: str, num_classes: int = 5) -
         raise ValueError(f"Unknown class-weights mode: {mode}")
     weights = weights / weights.mean()
     return torch.tensor(weights, dtype=torch.float32)
+
+
+class FocalLoss(nn.Module):
+    """Multi-class focal loss (Lin et al. 2017): CE scaled by (1 - p_true)^gamma.
+
+    ``weight`` plays the role of the per-class alpha. With the default mean reduction the sum is
+    divided by the summed weights of the batch, exactly like ``nn.CrossEntropyLoss(weight=...)``,
+    so gamma=0 reproduces weighted CE.
+    """
+
+    def __init__(self, gamma: float = 2.0, weight: torch.Tensor | None = None):
+        super().__init__()
+        self.gamma = gamma
+        self.register_buffer("weight", weight if weight is not None else None)
+
+    def forward(self, logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+        log_p = torch.log_softmax(logits.float(), dim=-1)
+        log_pt = log_p.gather(1, target.unsqueeze(1)).squeeze(1)
+        focal = (1.0 - log_pt.exp()).clamp_min(0.0).pow(self.gamma) * (-log_pt)
+        if self.weight is None:
+            return focal.mean()
+        w = self.weight[target]
+        return (w * focal).sum() / w.sum().clamp_min(1e-12)
+
+
+def build_criterion(loss: str, class_weights: torch.Tensor | None, focal_gamma: float) -> nn.Module:
+    if loss == "ce":
+        return nn.CrossEntropyLoss(weight=class_weights)
+    if loss == "focal":
+        return FocalLoss(gamma=focal_gamma, weight=class_weights)
+    raise ValueError(f"Unknown loss: {loss}")
 
 
 @torch.no_grad()
@@ -196,7 +227,15 @@ def main() -> None:
     parser.add_argument("--warmup-ratio", type=float, default=0.1)
     parser.add_argument("--max-grad-norm", type=float, default=1.0)
     parser.add_argument("--class-weights", choices=["none", "balanced", "sqrt"], default="none")
+    parser.add_argument(
+        "--loss",
+        choices=["ce", "focal"],
+        default="ce",
+        help="Training loss. Class weights (if any) act as focal alpha.",
+    )
+    parser.add_argument("--focal-gamma", type=float, default=2.0)
     parser.add_argument("--augment", choices=["none", "light"], default="none")
+    add_eam_filter_args(parser)
     parser.add_argument(
         "--max-train-samples",
         type=int,
@@ -234,8 +273,11 @@ def main() -> None:
     splits = discover_eam_splits(args.eam_dir)
     processor = AutoImageProcessor.from_pretrained(args.backbone)
 
-    train_folder = ImageFolder(splits["train"])
-    val_folder = ImageFolder(splits["val"])
+    filter_kw = {
+        "mode": args.eam_images, "pattern": args.augmented_pattern, "allow_empty": args.allow_empty_filter
+    }
+    train_folder, train_filter = load_eam_split(splits["train"], "train", **filter_kw)
+    val_folder, val_filter = load_eam_split(splits["val"], "val", **filter_kw)
 
     train_indices = stratified_subsample_indices(train_folder.targets, args.max_train_samples, args.seed)
     train_subset = Subset(train_folder, train_indices)
@@ -272,7 +314,15 @@ def main() -> None:
     ).to(device)
 
     cw = compute_class_weights(sampled_targets, args.class_weights)
-    criterion = nn.CrossEntropyLoss(weight=cw.to(device) if cw is not None else None)
+    criterion = build_criterion(
+        args.loss, cw.to(device) if cw is not None else None, args.focal_gamma
+    ).to(device)
+    print(
+        f"Loss: {args.loss}"
+        + (f" (gamma={args.focal_gamma})" if args.loss == "focal" else "")
+        + f" | class weights: {args.class_weights}"
+        + (f" {[round(float(w), 3) for w in cw]}" if cw is not None else "")
+    )
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
     steps_per_epoch = max(1, math.ceil(len(train_loader) / args.grad_accum))
@@ -282,6 +332,10 @@ def main() -> None:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
+    # evaluate_model reads these back: the weights to undo before temperature scaling, and the
+    # image filter so EAM val/test are scored on the same kind of images the model trained on.
+    config["class_weights_values"] = cw.tolist() if cw is not None else None
+    config["eam_filter"] = {"train": train_filter.as_dict(), "val": val_filter.as_dict()}
     with (args.output_dir / "training_config.json").open("w", encoding="utf-8") as f:
         json.dump(config, f, indent=2)
 
@@ -302,7 +356,6 @@ def main() -> None:
             "n_val": len(val_ds),
             "train_class_counts": train_counts.tolist(),
             "val_class_counts": val_counts.tolist(),
-            "class_weights_values": cw.tolist() if cw is not None else None,
             "effective_batch_size": args.batch_size * args.grad_accum,
             "steps_per_epoch": steps_per_epoch,
             "total_steps": total_steps,

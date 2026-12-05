@@ -157,6 +157,69 @@ holding a `train` run and an `evaluate` run. `models/<dir>/wandb_run.json` links
 
 ---
 
+## 5b. Loss Comparison on Un-augmented EAM (`--eam-images original`)
+
+The Kaggle EAM release ships pre-made augmented copies (~55% extra images). They over-represent
+the grades that were augmented and can leak copies of val/test images into train. This
+experiment drops them from **every** split, applies the same random augmentation to every grade
+on the fly (`--augment light`: horizontal flip + rotation up to 15 degrees), and compares three
+losses on the real imbalance (expected ~72k train images, Severe NPDR ~876, about 63:1).
+
+**Step 1 — check the file names (1 min, no GPU).** The data card does not document how the copies
+are named, so the default pattern (tokens like `aug`, `flip`, `rot90`, `rotated`, `mirror`) is a
+guess. Confirm it before training:
+```bash
+uv run python -m scripts.audit_eam_files --eam-dir data/eam --out reports/eam_audit.json
+```
+It prints per-class counts kept/dropped per split and the most common file-name shapes (digits
+shown as `#`). Expect train to keep about 72k. If the copies use another naming scheme (e.g.
+`#_left_#.jpeg`), re-run with `--augmented-pattern '<regex>'` until the counts look right, and pass
+the same `--augmented-pattern` to the training commands below. Training also stops with an error
+if the filter removes nothing from a split, so a wrong pattern cannot pass silently.
+
+**Step 2 — train three runs** (same seed, data and schedule; only the loss changes):
+```bash
+COMMON="--eam-dir data/eam --eam-images original --augment light --epochs 25 --patience 6 \
+  --batch-size 64 --grad-accum 4 --lr 4e-4 --wandb-tags loss-comparison original-only"
+
+# A. paper baseline: unweighted cross-entropy
+uv run python -m scripts.train_swin $COMMON --loss ce --class-weights none \
+  --output-dir models/orig_ce
+# B. recommended: sqrt class-weighted cross-entropy
+uv run python -m scripts.train_swin $COMMON --loss ce --class-weights sqrt \
+  --output-dir models/orig_sqrt_ce
+# C. sqrt-weighted focal loss (gamma 2)
+uv run python -m scripts.train_swin $COMMON --loss focal --focal-gamma 2 --class-weights sqrt \
+  --output-dir models/orig_sqrt_focal
+```
+The filter result (kept/dropped per class) is printed at start and saved in
+`training_config.json` under `eam_filter`; the class weights are saved as `class_weights_values`.
+
+**Step 3 — evaluate each on un-augmented EAM test + IDRiD.** `evaluate_model` reads
+`eam_images` from `training_config.json`, so val (temperature fitting) and test are filtered the
+same way automatically:
+```bash
+for m in orig_ce orig_sqrt_ce orig_sqrt_focal; do
+  uv run python -m scripts.evaluate_model --model-dir models/$m --eam-dir data/eam --idrid-dir data/idrid
+done
+```
+For weighted runs it first subtracts `log(w)` from the logits (undoing the prior shift the weights
+add) and only then fits the temperature; the bias is stored as `logit_bias` in
+`calibration.json`, and the demo app must add it to the logits before dividing by T. Each cohort
+also gets an `as_trained` block (weights kept) so you can see the decision shift the weighting
+causes, for example Severe NPDR recall. Use `--undo-class-weights off` to skip the undo.
+
+**Step 4 — one table and one figure:**
+```bash
+uv run python -m scripts.compare_runs \
+  --run "CE=models/orig_ce" --run "sqrt CE=models/orig_sqrt_ce" \
+  --run "sqrt focal=models/orig_sqrt_focal" --out reports/loss_comparison
+```
+Writes `reports/loss_comparison.md` and `.png`: QWK, referable-DR sensitivity/specificity and ECE
+with 95% bootstrap CIs per cohort, plus recall per grade.
+
+---
+
 ## 6. Copy Trained Checkpoint Back to MacBook Pro M5
 
 Copy the entire `models/swinv2_dr/` directory (~110 MB) to `/Users/raluca/develop/retina_DR/models/swinv2_dr/` on your MacBook Pro (via `scp`, `rsync`, or USB):

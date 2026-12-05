@@ -33,6 +33,7 @@ from src.constants import (
     EVAL_SUMMARY_FILENAME,
     ICDR_LABELS,
 )
+from src.eam_data import add_eam_filter_args, load_eam_split
 from src.metrics import (
     DEFAULT_BOOTSTRAP_SEED,
     DEFAULT_CI_LEVEL,
@@ -80,6 +81,7 @@ def collect_logits(
     loader: DataLoader,
     device: torch.device,
     desc: str,
+    logit_bias: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
     model.eval()
     logits_list: list[np.ndarray] = []
@@ -93,7 +95,24 @@ def collect_logits(
         labels_list.extend(labels.tolist())
         paths.extend(batch_paths)
 
-    return np.concatenate(logits_list, axis=0), np.asarray(labels_list, dtype=np.int64), paths
+    logits = np.concatenate(logits_list, axis=0)
+    if logit_bias is not None:
+        logits = logits + logit_bias[None, :]
+    return logits, np.asarray(labels_list, dtype=np.int64), paths
+
+
+def class_weight_logit_bias(train_config: dict | None) -> np.ndarray | None:
+    """-log(w) per class, which undoes the prior shift a class-weighted loss puts on the logits.
+
+    Weighted CE learns p_w(k|x) proportional to w_k * p(k|x), so subtracting log(w_k) from the
+    logits recovers the unweighted posterior. That has to happen before temperature scaling,
+    otherwise T tries to fix a class-prior error it cannot fix. For focal loss this removes the
+    alpha part only (approximate).
+    """
+    weights = (train_config or {}).get("class_weights_values")
+    if not weights:
+        return None
+    return -np.log(np.asarray(weights, dtype=np.float64))
 
 
 # Metrics that get a bootstrap CI (everything computed from the calibrated probabilities).
@@ -118,6 +137,7 @@ def compute_cohort_metrics(
     n_bootstrap: int = DEFAULT_N_BOOTSTRAP,
     ci_level: float = DEFAULT_CI_LEVEL,
     bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
+    logit_bias: np.ndarray | None = None,
 ) -> dict:
     probs_raw = softmax_np(logits, temperature=1.0)
     probs_cal = softmax_np(logits, temperature=temperature)
@@ -149,7 +169,7 @@ def compute_cohort_metrics(
     ]
 
     metrics = {
-        "n_samples": int(len(labels)),
+        "n_samples": len(labels),
         **{key: value for key, value in point.items() if key != "ece"},
         "ece_before": compute_ece(probs_raw, labels),
         "ece_after": point["ece"],
@@ -157,6 +177,22 @@ def compute_cohort_metrics(
         "per_class": report,
         "top_failure_modes": failure_modes,
     }
+
+    if logit_bias is not None:
+        # The same model scored with its class-weighted logits, i.e. before the bias was undone.
+        # This is the view where weighting shifts decisions towards rare grades; the headline
+        # numbers above are the calibrated, re-balanced view.
+        as_trained = logits - logit_bias[None, :]
+        tr_preds = np.argmax(as_trained, axis=1)
+        tr_cm = confusion_matrix(labels, tr_preds, labels=list(range(5)))
+        tr_point = scalar_metrics(labels, softmax_np(as_trained, 1.0))
+        metrics["as_trained"] = {
+            **{k: tr_point[k] for k in ("accuracy", "macro_f1", "qwk", "referable_dr_sensitivity", "referable_dr_specificity")},
+            "recall_per_grade": [
+                float(tr_cm[c, c] / tr_cm[c].sum()) if tr_cm[c].sum() else float("nan") for c in range(5)
+            ],
+            "confusion_matrix": tr_cm.tolist(),
+        }
 
     if n_bootstrap > 0:
         ci = bootstrap_ci(labels, probs_cal, n_bootstrap, ci_level, bootstrap_seed)
@@ -181,6 +217,15 @@ def print_cohort_summary(cohort: str, metrics: dict) -> None:
     print(f"{cohort} n={metrics['n_samples']}{level}")
     for key in CI_METRIC_KEYS:
         print(f"  {key:<26} {format_with_ci(metrics, key)}")
+    recalls = [metrics["per_class"].get(ICDR_LABELS[c], {}).get("recall", float("nan")) for c in range(5)]
+    print("  recall per grade 0-4      " + "  ".join(f"{r:.3f}" for r in recalls))
+    tr = metrics.get("as_trained")
+    if tr:
+        print(
+            f"  as trained (weights kept): qwk {tr['qwk']:.4f} | referable sens "
+            f"{tr['referable_dr_sensitivity']:.4f} spec {tr['referable_dr_specificity']:.4f} | recall "
+            + "  ".join(f"{r:.3f}" for r in tr["recall_per_grade"])
+        )
 
 
 COHORT_SCALAR_KEYS = (
@@ -302,6 +347,7 @@ def run_sanity_checks(
     processor: AutoImageProcessor,
     device: torch.device,
     temperature: float,
+    logit_bias: np.ndarray | None = None,
 ) -> dict[str, dict]:
     rng = np.random.default_rng(42)
     inputs = {
@@ -312,6 +358,8 @@ def run_sanity_checks(
     for name, img in inputs.items():
         pv = processor(images=img, return_tensors="pt")["pixel_values"].to(device)
         logits = model(pixel_values=pv).logits.cpu().numpy()[0]
+        if logit_bias is not None:
+            logits = logits + logit_bias
         probs = softmax_np(logits, temperature=temperature)
         pred = int(np.argmax(probs))
         is_unc, reason = assess_uncertainty(probs)
@@ -382,6 +430,14 @@ def main() -> None:
     )
     parser.add_argument("--ci-level", type=float, default=DEFAULT_CI_LEVEL)
     parser.add_argument("--bootstrap-seed", type=int, default=DEFAULT_BOOTSTRAP_SEED)
+    parser.add_argument(
+        "--undo-class-weights",
+        choices=["auto", "off"],
+        default="auto",
+        help="auto: if the model was trained with class weights, subtract log(w) from the logits "
+        "before temperature scaling (stored as logit_bias in calibration.json).",
+    )
+    add_eam_filter_args(parser, default_mode=None)
     tracking.add_wandb_args(parser)
     args = parser.parse_args()
     if args.n_bootstrap < 0:
@@ -413,9 +469,21 @@ def main() -> None:
         "bootstrap_seed": args.bootstrap_seed,
     }
     train_cfg_path = args.model_dir / "training_config.json"
+    train_cfg: dict = {}
     if train_cfg_path.exists():
         with train_cfg_path.open("r", encoding="utf-8") as f:
-            eval_config["train_config"] = json.load(f)
+            train_cfg = json.load(f)
+        eval_config["train_config"] = train_cfg
+    # Score EAM val/test on the same kind of images the model was trained on unless overridden.
+    if args.eam_images is None:
+        args.eam_images = train_cfg.get("eam_images", "all")
+    if args.augmented_pattern is None:
+        args.augmented_pattern = train_cfg.get("augmented_pattern")
+    logit_bias = class_weight_logit_bias(train_cfg) if args.undo_class_weights == "auto" else None
+    eval_config["eam_images"] = args.eam_images
+    eval_config["logit_bias"] = logit_bias.tolist() if logit_bias is not None else None
+    if logit_bias is not None:
+        print(f"Undoing class weights before calibration: logit bias {np.round(logit_bias, 3).tolist()}")
     run = tracking.init_run(
         args,
         job_type="evaluate",
@@ -432,17 +500,36 @@ def main() -> None:
 
     temperature = 1.0
     cal_summary: dict | None = None
-    summary: dict = {"model_dir": str(args.model_dir), "cohorts": {}}
+    summary: dict = {
+        "model_dir": str(args.model_dir),
+        "eam_images": args.eam_images,
+        "logit_bias": logit_bias.tolist() if logit_bias is not None else None,
+        "train_setup": {
+            k: train_cfg.get(k)
+            for k in ("loss", "focal_gamma", "class_weights", "augment", "eam_images", "max_train_samples")
+        },
+        "eam_filter": {},
+        "cohorts": {},
+    }
+    filter_kw = {
+        "mode": args.eam_images, "pattern": args.augmented_pattern, "allow_empty": args.allow_empty_filter
+    }
 
     if not args.skip_eam:
         splits = discover_eam_splits(args.eam_dir)
-        val_ds = FolderWithPaths(ImageFolder(splits["val"]), processor)
+        val_folder, val_filter = load_eam_split(splits["val"], "val", **filter_kw)
+        summary["eam_filter"]["val"] = val_filter.as_dict()
+        val_ds = FolderWithPaths(val_folder, processor)
         val_loader = DataLoader(val_ds, batch_size=args.batch_size, num_workers=args.num_workers)
-        val_logits, val_labels, _ = collect_logits(model, val_loader, device, "EAM Val (Calibration)")
+        val_logits, val_labels, _ = collect_logits(
+            model, val_loader, device, "EAM Val (Calibration)", logit_bias
+        )
         cal_summary = fit_temperature(val_logits, val_labels)
         temperature = cal_summary["temperature"]
         cal_payload = {
             **cal_summary,
+            # Add to the raw logits BEFORE dividing by temperature (None = nothing to add).
+            "logit_bias": logit_bias.tolist() if logit_bias is not None else None,
             "uncertainty_max_prob": DEFAULT_UNCERTAINTY_MAX_PROB,
             "uncertainty_margin": DEFAULT_UNCERTAINTY_MARGIN,
         }
@@ -453,11 +540,15 @@ def main() -> None:
             for key, value in cal_summary.items():
                 run.summary[f"eval/calibration/{key}"] = value
 
-        test_ds = FolderWithPaths(ImageFolder(splits["test"]), processor)
+        test_folder, test_filter = load_eam_split(splits["test"], "test", **filter_kw)
+        summary["eam_filter"]["test"] = test_filter.as_dict()
+        test_ds = FolderWithPaths(test_folder, processor)
         test_loader = DataLoader(test_ds, batch_size=args.batch_size, num_workers=args.num_workers)
-        test_logits, test_labels, test_paths = collect_logits(model, test_loader, device, "EAM Test")
+        test_logits, test_labels, test_paths = collect_logits(
+            model, test_loader, device, "EAM Test", logit_bias
+        )
         eam_metrics = compute_cohort_metrics(
-            test_logits, test_labels, test_paths, temperature, *ci_args
+            test_logits, test_labels, test_paths, temperature, *ci_args, logit_bias
         )
         print_cohort_summary("EAM test", eam_metrics)
         summary["cohorts"]["eam_test"] = eam_metrics
@@ -489,9 +580,11 @@ def main() -> None:
         else:
             idrid_ds = PathLabelDataset(records, processor)
             idrid_loader = DataLoader(idrid_ds, batch_size=args.batch_size, num_workers=args.num_workers)
-            id_logits, id_labels, id_paths = collect_logits(model, idrid_loader, device, "IDRiD External")
+            id_logits, id_labels, id_paths = collect_logits(
+                model, idrid_loader, device, "IDRiD External", logit_bias
+            )
             id_metrics = compute_cohort_metrics(
-                id_logits, id_labels, id_paths, temperature, *ci_args
+                id_logits, id_labels, id_paths, temperature, *ci_args, logit_bias
             )
             print_cohort_summary("IDRiD external", id_metrics)
             summary["cohorts"]["idrid_external"] = id_metrics
@@ -517,7 +610,9 @@ def main() -> None:
             )
 
     summary["calibration"] = cal_summary
-    summary["sanity_checks"] = run_sanity_checks(model, processor, device, temperature)
+    summary["sanity_checks"] = run_sanity_checks(
+        model, processor, device, temperature, logit_bias
+    )
     summary["hardware_profile"] = profile_hardware(model, processor, device)
 
     with (args.model_dir / EVAL_SUMMARY_FILENAME).open("w", encoding="utf-8") as f:
