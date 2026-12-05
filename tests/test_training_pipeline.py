@@ -1,0 +1,92 @@
+"""CPU-only unit tests for calibration, uncertainty, dataset discovery, and stratified subsampling."""
+
+from __future__ import annotations
+
+import csv
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from scripts.download_data import discover_eam_splits, load_idrid_records
+from scripts.train_swin import stratified_subsample_indices
+from src.calibration import assess_uncertainty, compute_ece, fit_temperature, softmax_np
+
+
+def test_fit_temperature_reduces_nll_and_ece() -> None:
+    rng = np.random.default_rng(0)
+    logits = rng.normal(0, 4.0, size=(300, 5))
+    # Overconfident wrong logits
+    labels = np.argmax(logits, axis=1)
+    flip = rng.random(300) < 0.35
+    labels[flip] = (labels[flip] + 1) % 5
+
+    res = fit_temperature(logits, labels)
+    assert res["temperature"] > 1.0
+    assert res["nll_after"] <= res["nll_before"]
+    assert res["ece_after"] <= res["ece_before"]
+
+
+def test_assess_uncertainty_flags_low_conf_and_narrow_margin() -> None:
+    unc_low, reason_low = assess_uncertainty(np.array([0.45, 0.20, 0.15, 0.10, 0.10]))
+    assert unc_low is True
+    assert reason_low is not None
+
+    unc_margin, _ = assess_uncertainty(np.array([0.52, 0.44, 0.02, 0.01, 0.01]))
+    assert unc_margin is True
+
+    unc_ok, reason_ok = assess_uncertainty(np.array([0.88, 0.06, 0.03, 0.02, 0.01]))
+    assert unc_ok is False
+    assert reason_ok is None
+
+
+def test_compute_ece_and_softmax() -> None:
+    probs = softmax_np(np.array([[2.0, 0.0, 0.0, 0.0, 0.0]]), temperature=1.0)
+    assert np.isclose(probs.sum(), 1.0)
+    ece = compute_ece(np.array([[0.9, 0.1, 0.0, 0.0, 0.0]]), np.array([0]))
+    assert np.isclose(ece, 0.1, atol=1e-6)
+
+
+def test_stratified_subsample_preserves_proportions_and_seed() -> None:
+    targets = [0] * 500 + [1] * 100 + [2] * 200 + [3] * 100 + [4] * 100
+    idx1 = stratified_subsample_indices(targets, max_samples=200, seed=42)
+    idx2 = stratified_subsample_indices(targets, max_samples=200, seed=42)
+    assert idx1 == idx2
+    assert len(idx1) == 200
+    counts = Counter(targets[i] for i in idx1)
+    assert counts[0] == 100
+    assert counts[2] == 40
+
+
+def test_discover_eam_splits_finds_nested_folders(tmp_path: Path) -> None:
+    root = tmp_path / "nested" / "eam_root"
+    for split in ("train", "val", "test"):
+        for c in range(5):
+            (root / split / str(c)).mkdir(parents=True, exist_ok=True)
+    found = discover_eam_splits(tmp_path)
+    assert set(found.keys()) == {"train", "val", "test"}
+    assert found["train"] == root / "train"
+
+
+def test_load_idrid_records_parses_csv_and_images(tmp_path: Path) -> None:
+    img_dir = tmp_path / "B. Disease Grading" / "1. Original Images" / "a. Training Set"
+    lbl_dir = tmp_path / "B. Disease Grading" / "2. Groundtruths"
+    img_dir.mkdir(parents=True)
+    lbl_dir.mkdir(parents=True)
+
+    Image.new("RGB", (32, 32), color=(200, 100, 50)).save(img_dir / "IDRiD_001.jpg")
+    Image.new("RGB", (32, 32), color=(180, 90, 40)).save(img_dir / "IDRiD_002.jpg")
+
+    csv_path = lbl_dir / "a. IDRiD_Disease Grading_Training Labels.csv"
+    with csv_path.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Image name", "Retinopathy grade", "Risk of macular edema"])
+        writer.writerow(["IDRiD_001", "2", "1"])
+        writer.writerow(["IDRiD_002", "0", "0"])
+
+    records = load_idrid_records(tmp_path)
+    assert len(records) == 2
+    assert records[0]["image_id"] == "IDRiD_001"
+    assert records[0]["dr_grade"] == 2
+    assert records[0]["dme_grade"] == 1

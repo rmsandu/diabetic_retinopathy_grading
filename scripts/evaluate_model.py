@@ -1,0 +1,381 @@
+"""Calibrate, externally validate, sanity-check, and benchmark a fine-tuned DR model."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import torch
+from PIL import Image
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    cohen_kappa_score,
+    confusion_matrix,
+    f1_score,
+    roc_auc_score,
+)
+from torch.utils.data import DataLoader, Dataset
+from torchvision.datasets import ImageFolder
+from tqdm import tqdm
+from transformers import AutoImageProcessor, AutoModelForImageClassification
+
+from scripts.download_data import discover_eam_splits, load_idrid_records
+from src.calibration import (
+    assess_uncertainty,
+    compute_ece,
+    fit_temperature,
+    normalized_entropy,
+    softmax_np,
+)
+from src.constants import (
+    CALIBRATION_FILENAME,
+    DEFAULT_UNCERTAINTY_MARGIN,
+    DEFAULT_UNCERTAINTY_MAX_PROB,
+    EVAL_SUMMARY_FILENAME,
+    ICDR_LABELS,
+    REFERABLE_DR_THRESHOLD,
+)
+
+
+class PathLabelDataset(Dataset):
+    def __init__(self, records: list[dict], processor: AutoImageProcessor):
+        self.records = records
+        self.processor = processor
+
+    def __len__(self) -> int:
+        return len(self.records)
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, int, str]:
+        rec = self.records[idx]
+        with Image.open(rec["file_path"]) as img:
+            img = img.convert("RGB")
+            pv = self.processor(images=img, return_tensors="pt")["pixel_values"].squeeze(0)
+        return pv, int(rec["dr_grade"]), rec["file_path"]
+
+
+class FolderWithPaths(Dataset):
+    def __init__(self, folder: ImageFolder, processor: AutoImageProcessor):
+        self.folder = folder
+        self.processor = processor
+
+    def __len__(self) -> int:
+        return len(self.folder.samples)
+
+    def __getitem__(self, idx: int) -> tuple[torch.Tensor, int, str]:
+        path, label = self.folder.samples[idx]
+        with Image.open(path) as img:
+            img = img.convert("RGB")
+            pv = self.processor(images=img, return_tensors="pt")["pixel_values"].squeeze(0)
+        return pv, int(label), path
+
+
+@torch.no_grad()
+def collect_logits(
+    model: AutoModelForImageClassification,
+    loader: DataLoader,
+    device: torch.device,
+    desc: str,
+) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    model.eval()
+    logits_list: list[np.ndarray] = []
+    labels_list: list[int] = []
+    paths: list[str] = []
+
+    for pixel_values, labels, batch_paths in tqdm(loader, desc=desc, leave=False):
+        pixel_values = pixel_values.to(device, non_blocking=True)
+        out = model(pixel_values=pixel_values).logits
+        logits_list.append(out.cpu().numpy())
+        labels_list.extend(labels.tolist())
+        paths.extend(batch_paths)
+
+    return np.concatenate(logits_list, axis=0), np.asarray(labels_list, dtype=np.int64), paths
+
+
+def compute_cohort_metrics(
+    logits: np.ndarray,
+    labels: np.ndarray,
+    paths: list[str],
+    temperature: float,
+) -> dict:
+    probs_raw = softmax_np(logits, temperature=1.0)
+    probs_cal = softmax_np(logits, temperature=temperature)
+    preds = np.argmax(probs_cal, axis=1)
+
+    y_ref_true = (labels >= REFERABLE_DR_THRESHOLD).astype(int)
+    y_ref_prob = probs_cal[:, REFERABLE_DR_THRESHOLD:].sum(axis=1)
+    y_ref_pred = (preds >= REFERABLE_DR_THRESHOLD).astype(int)
+
+    tp = int(np.sum((y_ref_true == 1) & (y_ref_pred == 1)))
+    fn = int(np.sum((y_ref_true == 1) & (y_ref_pred == 0)))
+    tn = int(np.sum((y_ref_true == 0) & (y_ref_pred == 0)))
+    fp = int(np.sum((y_ref_true == 0) & (y_ref_pred == 1)))
+
+    try:
+        macro_auroc = float(roc_auc_score(labels, probs_cal, multi_class="ovr", average="macro"))
+    except ValueError:
+        macro_auroc = float("nan")
+
+    try:
+        ref_auroc = float(roc_auc_score(y_ref_true, y_ref_prob))
+    except ValueError:
+        ref_auroc = float("nan")
+
+    cm = confusion_matrix(labels, preds, labels=list(range(5)))
+    report = classification_report(
+        labels,
+        preds,
+        labels=list(range(5)),
+        target_names=[ICDR_LABELS[i] for i in range(5)],
+        output_dict=True,
+        zero_division=0,
+    )
+
+    # Top-10 high-confidence misclassifications
+    wrong_idx = np.where(preds != labels)[0]
+    confidences = np.max(probs_cal, axis=1)
+    top_wrong = sorted(wrong_idx.tolist(), key=lambda i: float(confidences[i]), reverse=True)[:10]
+    failure_modes = [
+        {
+            "image": Path(paths[i]).name,
+            "true_grade": int(labels[i]),
+            "pred_grade": int(preds[i]),
+            "confidence": float(confidences[i]),
+        }
+        for i in top_wrong
+    ]
+
+    return {
+        "n_samples": int(len(labels)),
+        "accuracy": float(accuracy_score(labels, preds)),
+        "macro_f1": float(f1_score(labels, preds, average="macro", zero_division=0)),
+        "macro_auroc": macro_auroc,
+        "cohen_kappa": float(cohen_kappa_score(labels, preds)),
+        "qwk": float(cohen_kappa_score(labels, preds, weights="quadratic")),
+        "referable_dr_sensitivity": float(tp / max(tp + fn, 1)),
+        "referable_dr_specificity": float(tn / max(tn + fp, 1)),
+        "referable_dr_auroc": ref_auroc,
+        "ece_before": compute_ece(probs_raw, labels),
+        "ece_after": compute_ece(probs_cal, labels),
+        "confusion_matrix": cm.tolist(),
+        "per_class": report,
+        "top_failure_modes": failure_modes,
+    }
+
+
+def save_confusion_matrix_plot(cm: list[list[int]], title: str, out_path: Path) -> None:
+    arr = np.asarray(cm)
+    fig, ax = plt.subplots(figsize=(6.5, 5.5))
+    im = ax.imshow(arr, cmap="Blues")
+    ax.figure.colorbar(im, ax=ax)
+    labels = [f"{i}: {ICDR_LABELS[i]}" for i in range(5)]
+    ax.set(xticks=np.arange(5), yticks=np.arange(5), xticklabels=labels, yticklabels=labels)
+    ax.set_xlabel("Predicted Grade")
+    ax.set_ylabel("True Grade")
+    ax.set_title(title)
+    plt.setp(ax.get_xticklabels(), rotation=30, ha="right")
+
+    thresh = arr.max() / 2.0 if arr.max() > 0 else 0.5
+    for i in range(5):
+        for j in range(5):
+            ax.text(
+                j,
+                i,
+                str(arr[i, j]),
+                ha="center",
+                va="center",
+                color="white" if arr[i, j] > thresh else "black",
+            )
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+def save_reliability_diagram(
+    probs_raw: np.ndarray, probs_cal: np.ndarray, labels: np.ndarray, out_path: Path
+) -> None:
+    fig, ax = plt.subplots(figsize=(6, 5))
+    bins = np.linspace(0.0, 1.0, 11)
+    centers = (bins[:-1] + bins[1:]) / 2.0
+
+    for name, probs, style in [
+        ("Uncalibrated (T=1.0)", probs_raw, "--o"),
+        ("Temperature Scaled", probs_cal, "-s"),
+    ]:
+        confs = np.max(probs, axis=1)
+        preds = np.argmax(probs, axis=1)
+        accs = (preds == labels).astype(float)
+        bin_accs = []
+        for i in range(10):
+            mask = (confs >= bins[i]) & (confs <= bins[i + 1] if i == 0 else confs <= bins[i + 1])
+            if i > 0:
+                mask = (confs > bins[i]) & (confs <= bins[i + 1])
+            bin_accs.append(float(np.mean(accs[mask])) if np.any(mask) else np.nan)
+        ax.plot(centers, bin_accs, style, label=name)
+
+    ax.plot([0, 1], [0, 1], "k:", label="Perfect Calibration")
+    ax.set_xlabel("Predicted Confidence")
+    ax.set_ylabel("Empirical Accuracy")
+    ax.set_title("Reliability Diagram")
+    ax.legend()
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=150)
+    plt.close(fig)
+
+
+@torch.no_grad()
+def run_sanity_checks(
+    model: AutoModelForImageClassification,
+    processor: AutoImageProcessor,
+    device: torch.device,
+    temperature: float,
+) -> dict[str, dict]:
+    rng = np.random.default_rng(42)
+    inputs = {
+        "blank_black": Image.fromarray(np.zeros((256, 256, 3), dtype=np.uint8)),
+        "gaussian_noise": Image.fromarray(rng.integers(0, 256, size=(256, 256, 3), dtype=np.uint8)),
+    }
+    results = {}
+    for name, img in inputs.items():
+        pv = processor(images=img, return_tensors="pt")["pixel_values"].to(device)
+        logits = model(pixel_values=pv).logits.cpu().numpy()[0]
+        probs = softmax_np(logits, temperature=temperature)
+        pred = int(np.argmax(probs))
+        is_unc, reason = assess_uncertainty(probs)
+        results[name] = {
+            "pred_grade": pred,
+            "max_prob": float(np.max(probs)),
+            "normalized_entropy": normalized_entropy(probs),
+            "is_uncertain": is_unc,
+            "reason": reason,
+        }
+    return results
+
+
+@torch.no_grad()
+def profile_hardware(
+    model: AutoModelForImageClassification,
+    processor: AutoImageProcessor,
+    device: torch.device,
+    n_runs: int = 50,
+) -> dict:
+    dummy = Image.fromarray(np.zeros((256, 256, 3), dtype=np.uint8))
+    pv = processor(images=dummy, return_tensors="pt")["pixel_values"].to(device)
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
+    for _ in range(10):
+        _ = model(pixel_values=pv)
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+
+    latencies: list[float] = []
+    for _ in range(n_runs):
+        t0 = time.perf_counter()
+        _ = model(pixel_values=pv)
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+        latencies.append((time.perf_counter() - t0) * 1000.0)
+
+    peak_mem_mb = (
+        float(torch.cuda.max_memory_allocated(device) / (1024**2)) if device.type == "cuda" else None
+    )
+    param_count = int(sum(p.numel() for p in model.parameters()))
+    return {
+        "device": str(device),
+        "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else str(device),
+        "param_count": param_count,
+        "p50_ms": float(np.percentile(latencies, 50)),
+        "p95_ms": float(np.percentile(latencies, 95)),
+        "mean_ms": float(np.mean(latencies)),
+        "peak_vram_mb": peak_mem_mb,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Calibrate and validate fine-tuned DR model.")
+    parser.add_argument("--model-dir", type=Path, default=Path("models/swinv2_dr"))
+    parser.add_argument("--eam-dir", type=Path, default=Path("data/eam"))
+    parser.add_argument("--idrid-dir", type=Path, default=Path("data/idrid"))
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument("--skip-eam", action="store_true")
+    parser.add_argument("--skip-idrid", action="store_true")
+    args = parser.parse_args()
+
+    device = torch.device(
+        "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    )
+    processor = AutoImageProcessor.from_pretrained(args.model_dir)
+    model = AutoModelForImageClassification.from_pretrained(args.model_dir).to(device)
+    model.eval()
+
+    temperature = 1.0
+    cal_summary: dict | None = None
+    summary: dict = {"model_dir": str(args.model_dir), "cohorts": {}}
+
+    if not args.skip_eam:
+        splits = discover_eam_splits(args.eam_dir)
+        val_ds = FolderWithPaths(ImageFolder(splits["val"]), processor)
+        val_loader = DataLoader(val_ds, batch_size=args.batch_size, num_workers=args.num_workers)
+        val_logits, val_labels, _ = collect_logits(model, val_loader, device, "EAM Val (Calibration)")
+        cal_summary = fit_temperature(val_logits, val_labels)
+        temperature = cal_summary["temperature"]
+        cal_payload = {
+            **cal_summary,
+            "uncertainty_max_prob": DEFAULT_UNCERTAINTY_MAX_PROB,
+            "uncertainty_margin": DEFAULT_UNCERTAINTY_MARGIN,
+        }
+        with (args.model_dir / CALIBRATION_FILENAME).open("w", encoding="utf-8") as f:
+            json.dump(cal_payload, f, indent=2)
+        print(f"Fitted temperature T={temperature:.4f} (ECE {cal_summary['ece_before']:.4f} -> {cal_summary['ece_after']:.4f})")
+
+        test_ds = FolderWithPaths(ImageFolder(splits["test"]), processor)
+        test_loader = DataLoader(test_ds, batch_size=args.batch_size, num_workers=args.num_workers)
+        test_logits, test_labels, test_paths = collect_logits(model, test_loader, device, "EAM Test")
+        eam_metrics = compute_cohort_metrics(test_logits, test_labels, test_paths, temperature)
+        summary["cohorts"]["eam_test"] = eam_metrics
+        save_confusion_matrix_plot(
+            eam_metrics["confusion_matrix"],
+            "EAM Internal Test Confusion Matrix",
+            args.model_dir / "confusion_matrix_eam.png",
+        )
+        save_reliability_diagram(
+            softmax_np(test_logits, 1.0),
+            softmax_np(test_logits, temperature),
+            test_labels,
+            args.model_dir / "reliability_diagram.png",
+        )
+
+    if not args.skip_idrid:
+        records = load_idrid_records(args.idrid_dir)
+        if not records:
+            print(f"[WARN] No IDRiD records found in {args.idrid_dir}; skipping external validation.")
+        else:
+            idrid_ds = PathLabelDataset(records, processor)
+            idrid_loader = DataLoader(idrid_ds, batch_size=args.batch_size, num_workers=args.num_workers)
+            id_logits, id_labels, id_paths = collect_logits(model, idrid_loader, device, "IDRiD External")
+            id_metrics = compute_cohort_metrics(id_logits, id_labels, id_paths, temperature)
+            summary["cohorts"]["idrid_external"] = id_metrics
+            save_confusion_matrix_plot(
+                id_metrics["confusion_matrix"],
+                "IDRiD External Validation Confusion Matrix",
+                args.model_dir / "confusion_matrix_idrid.png",
+            )
+
+    summary["calibration"] = cal_summary
+    summary["sanity_checks"] = run_sanity_checks(model, processor, device, temperature)
+    summary["hardware_profile"] = profile_hardware(model, processor, device)
+
+    with (args.model_dir / EVAL_SUMMARY_FILENAME).open("w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+    print(f"Saved evaluation summary to {args.model_dir / EVAL_SUMMARY_FILENAME}")
+
+
+if __name__ == "__main__":
+    main()
