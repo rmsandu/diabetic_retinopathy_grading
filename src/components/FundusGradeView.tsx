@@ -15,8 +15,10 @@ import {
   DR_GRADES,
   DR_LABELS,
   LESION_OPTIONS,
+  formatAuditTimestamp,
   getAiScoreIfUnblinded,
   isReferable,
+  recordGradeModification,
   type ClinicianGradeRecord,
   type DRGrade,
   type FundusCase,
@@ -27,6 +29,7 @@ interface FundusGradeViewProps {
   cases: readonly FundusCase[];
   selectedId: string;
   clinicianName: string;
+  doctorId: string;
   gradesByImage: Record<string, ClinicianGradeRecord>;
   onSelectId: (id: string) => void;
   onSaveGrade: (record: ClinicianGradeRecord) => void;
@@ -36,6 +39,7 @@ export function FundusGradeView({
   cases,
   selectedId,
   clinicianName,
+  doctorId,
   gradesByImage,
   onSelectId,
   onSaveGrade,
@@ -61,6 +65,7 @@ export function FundusGradeView({
   const [imageQuality, setImageQuality] = useState<ImageQuality>(existing?.imageQuality ?? "good");
   const [referable, setReferable] = useState<boolean>(existing?.referable ?? false);
   const [comment, setComment] = useState<string>(existing?.comment ?? "");
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     setGrade(existing?.grade ?? 0);
@@ -68,6 +73,7 @@ export function FundusGradeView({
     setImageQuality(existing?.imageQuality ?? "good");
     setReferable(existing ? existing.referable : false);
     setComment(existing?.comment ?? "");
+    setSaveError(null);
   }, [selectedId, existing]);
 
   if (!activeCase) return null;
@@ -95,17 +101,32 @@ export function FundusGradeView({
     setLesions((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]));
   };
 
+  const handleResetForm = () => {
+    setGrade(0);
+    setLesions([]);
+    setImageQuality("good");
+    setReferable(false);
+    setComment("");
+    setSaveError(null);
+  };
+
   const handleSubmit = () => {
-    onSaveGrade({
+    if (!doctorId.trim()) {
+      setSaveError("Enter a Doctor ID in the sidebar before saving a grade.");
+      return;
+    }
+    setSaveError(null);
+    const updated = recordGradeModification(existing, {
       imageId: activeCase.imageId,
+      doctorId,
       clinicianName,
       grade,
       lesions,
       imageQuality,
       referable,
-      comment: comment.trim(),
-      gradedAt: new Date().toISOString(),
+      comment,
     });
+    onSaveGrade(updated);
   };
 
   const filterCss = `${greenChannel ? "url(#red-free-green) " : ""}brightness(${brightness}) contrast(${contrast})`;
@@ -456,7 +477,29 @@ export function FundusGradeView({
             </fieldset>
 
             <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground">Observed lesions</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Observed lesions ({lesions.length}/{LESION_OPTIONS.length})
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLesions([...LESION_OPTIONS])}
+                    disabled={lesions.length === LESION_OPTIONS.length}
+                    className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
+                  >
+                    Select all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLesions([])}
+                    disabled={lesions.length === 0}
+                    className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
+                  >
+                    Deselect all
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {LESION_OPTIONS.map((item) => (
                   <label
@@ -510,14 +553,66 @@ export function FundusGradeView({
               />
             </label>
 
-            <button
-              type="button"
-              onClick={handleSubmit}
-              className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
-            >
-              {existing ? "Update grade & comparison" : "Submit grade & reveal AI score"}
-            </button>
+            {saveError && (
+              <p role="alert" className="text-xs font-medium text-destructive">
+                {saveError}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button
+                type="button"
+                onClick={handleResetForm}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-secondary px-4 py-2.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-secondary/80"
+              >
+                <RotateCcw className="h-4 w-4" />
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmit}
+                className="flex-1 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                {existing ? "Update grade & comparison" : "Submit grade & reveal AI score"}
+              </button>
+            </div>
           </div>
+
+          {existing && existing.modifications.length > 0 && (
+            <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-foreground">Saved Modifications</h3>
+                <span className="font-mono text-xs text-muted-foreground">
+                  {existing.modifications.length}{" "}
+                  {existing.modifications.length === 1 ? "entry" : "entries"}
+                </span>
+              </div>
+              <ol className="space-y-2">
+                {[...existing.modifications].reverse().map((mod, idx) => {
+                  const version = existing.modifications.length - idx;
+                  return (
+                    <li
+                      key={`${mod.timestamp}-${version}`}
+                      className="space-y-1 rounded-lg border border-border/70 bg-background/40 px-3 py-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono font-medium text-foreground">
+                          #{version} · Doctor ID: {mod.doctorId}
+                        </span>
+                        <GradeChip grade={mod.grade} />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+                        <span>{mod.clinicianName}</span>
+                        <time dateTime={mod.timestamp} className="font-mono">
+                          {formatAuditTimestamp(mod.timestamp)}
+                        </time>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
         </section>
       </div>
     </div>

@@ -10,8 +10,20 @@ export interface FundusCase {
   imageUrl: string;
 }
 
+export interface GradeModification {
+  timestamp: string;
+  doctorId: string;
+  clinicianName: string;
+  grade: DRGrade;
+  lesions: string[];
+  imageQuality: ImageQuality;
+  referable: boolean;
+  comment: string;
+}
+
 export interface ClinicianGradeRecord {
   imageId: string;
+  doctorId: string;
   clinicianName: string;
   grade: DRGrade;
   lesions: string[];
@@ -19,6 +31,7 @@ export interface ClinicianGradeRecord {
   referable: boolean;
   comment: string;
   gradedAt: string;
+  modifications: GradeModification[];
 }
 
 export interface AiScoreRecord {
@@ -77,6 +90,116 @@ const BLINDED_AI_SCORES: Record<string, AiScoreRecord> = {
 
 export function isReferable(grade: DRGrade): boolean {
   return grade >= 2;
+}
+
+export interface GradeSubmissionInput {
+  imageId: string;
+  doctorId: string;
+  clinicianName: string;
+  grade: DRGrade;
+  lesions: string[];
+  imageQuality: ImageQuality;
+  referable: boolean;
+  comment: string;
+  timestamp?: string;
+}
+
+export function recordGradeModification(
+  existing: ClinicianGradeRecord | undefined,
+  input: GradeSubmissionInput,
+): ClinicianGradeRecord {
+  const doctorId = input.doctorId.trim();
+  if (!doctorId) {
+    throw new Error("Doctor ID is required to save a grade modification.");
+  }
+
+  const clinicianName = input.clinicianName.trim() || "Clinician";
+  const timestamp = input.timestamp ?? new Date().toISOString();
+  const comment = input.comment.trim();
+  const lesions = [...input.lesions];
+
+  const entry: GradeModification = {
+    timestamp,
+    doctorId,
+    clinicianName,
+    grade: input.grade,
+    lesions,
+    imageQuality: input.imageQuality,
+    referable: input.referable,
+    comment,
+  };
+
+  const priorHistory: GradeModification[] = existing
+    ? existing.modifications && existing.modifications.length > 0
+      ? existing.modifications
+      : [
+          {
+            timestamp: existing.gradedAt,
+            doctorId: existing.doctorId || "LEGACY",
+            clinicianName: existing.clinicianName,
+            grade: existing.grade,
+            lesions: [...existing.lesions],
+            imageQuality: existing.imageQuality,
+            referable: existing.referable,
+            comment: existing.comment,
+          },
+        ]
+    : [];
+
+  return {
+    imageId: input.imageId,
+    doctorId,
+    clinicianName,
+    grade: input.grade,
+    lesions,
+    imageQuality: input.imageQuality,
+    referable: input.referable,
+    comment,
+    gradedAt: timestamp,
+    modifications: [...priorHistory, entry],
+  };
+}
+
+export function normalizeStoredGrades(raw: unknown): Record<string, ClinicianGradeRecord> {
+  if (!raw || typeof raw !== "object") return {};
+  const normalized: Record<string, ClinicianGradeRecord> = {};
+  for (const [imageId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== "object") continue;
+    const rec = value as Partial<ClinicianGradeRecord>;
+    if (typeof rec.grade !== "number") continue;
+    const doctorId = typeof rec.doctorId === "string" && rec.doctorId.trim() ? rec.doctorId.trim() : "LEGACY";
+    const clinicianName = typeof rec.clinicianName === "string" && rec.clinicianName.trim() ? rec.clinicianName : "Clinician";
+    const lesions = Array.isArray(rec.lesions) ? rec.lesions.filter((x): x is string => typeof x === "string") : [];
+    const imageQuality: ImageQuality =
+      rec.imageQuality === "adequate" || rec.imageQuality === "ungradable" ? rec.imageQuality : "good";
+    const referable = typeof rec.referable === "boolean" ? rec.referable : isReferable(rec.grade as DRGrade);
+    const comment = typeof rec.comment === "string" ? rec.comment : "";
+    const gradedAt = typeof rec.gradedAt === "string" ? rec.gradedAt : new Date().toISOString();
+    const modifications =
+      Array.isArray(rec.modifications) && rec.modifications.length > 0
+        ? rec.modifications
+        : [{ timestamp: gradedAt, doctorId, clinicianName, grade: rec.grade as DRGrade, lesions, imageQuality, referable, comment }];
+
+    normalized[imageId] = {
+      imageId,
+      doctorId,
+      clinicianName,
+      grade: rec.grade as DRGrade,
+      lesions,
+      imageQuality,
+      referable,
+      comment,
+      gradedAt,
+      modifications,
+    };
+  }
+  return normalized;
+}
+
+export function formatAuditTimestamp(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return `${parsed.toISOString().replace("T", " ").slice(0, 19)} UTC`;
 }
 
 export function getAiScoreIfUnblinded(
@@ -186,6 +309,7 @@ export function buildGradesCsv(
   gradesByImage: Record<string, ClinicianGradeRecord>,
 ): string {
   const header = [
+    "doctor_id",
     "clinician_name",
     "image_id",
     "patient_id",
@@ -198,6 +322,7 @@ export function buildGradesCsv(
     "ai_grade",
     "ai_confidence",
     "comment",
+    "modification_count",
     "graded_at",
   ];
   const escape = (v: string | number | boolean) => `"${String(v).replaceAll('"', '""')}"`;
@@ -208,6 +333,7 @@ export function buildGradesCsv(
     const ai = getAiScoreIfUnblinded(c.imageId, g);
     rows.push(
       [
+        g.doctorId,
         g.clinicianName,
         c.imageId,
         c.patientId,
@@ -220,6 +346,7 @@ export function buildGradesCsv(
         ai ? ai.grade : "",
         ai ? ai.confidence.toFixed(3) : "",
         g.comment,
+        g.modifications.length,
         g.gradedAt,
       ]
         .map(escape)

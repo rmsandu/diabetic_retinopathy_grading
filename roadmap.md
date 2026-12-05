@@ -8,3 +8,4 @@
 - [x] Verify Lovable preview in browser and commit changes
 
 - [x] Add full-screen fundus viewing with mobile-compatible controls and verify desktop/mobile interactions
+- [x] Add grading form Reset button, Observed lesions Select all / Deselect all controls, and Doctor ID + timestamp audit trail for every saved modification

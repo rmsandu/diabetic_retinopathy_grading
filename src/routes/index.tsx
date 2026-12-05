@@ -8,7 +8,9 @@ import {
   DR_GRADES,
   DR_SHORT_LABELS,
   SAMPLE_CASES,
+  formatAuditTimestamp,
   getAiScoreIfUnblinded,
+  normalizeStoredGrades,
   type ClinicianGradeRecord,
   type DRGrade,
 } from "@/lib/dr-data";
@@ -38,10 +40,12 @@ export const Route = createFileRoute("/")({
 type TabView = "cases" | "grade" | "dashboard";
 const STORAGE_KEY = "dr_workbench_preview_grades_v1";
 const CLINICIAN_KEY = "dr_workbench_preview_clinician_v1";
+const DOCTOR_ID_KEY = "dr_workbench_preview_doctor_id_v1";
 
 function WorkbenchPreview() {
   const [activeTab, setActiveTab] = useState<TabView>("cases");
   const [clinicianName, setClinicianName] = useState("Dr. Sandu");
+  const [doctorId, setDoctorId] = useState("DR-001");
   const [gradesByImage, setGradesByImage] = useState<Record<string, ClinicianGradeRecord>>({});
   const [selectedId, setSelectedId] = useState<string>(SAMPLE_CASES[0]?.imageId ?? "1001_left");
 
@@ -59,9 +63,10 @@ function WorkbenchPreview() {
     try {
       const savedName = window.localStorage.getItem(CLINICIAN_KEY);
       if (savedName) setClinicianName(savedName);
+      const savedDoctorId = window.localStorage.getItem(DOCTOR_ID_KEY);
+      if (savedDoctorId) setDoctorId(savedDoctorId);
       const savedGrades = window.localStorage.getItem(STORAGE_KEY);
-      if (savedGrades)
-        setGradesByImage(JSON.parse(savedGrades) as Record<string, ClinicianGradeRecord>);
+      if (savedGrades) setGradesByImage(normalizeStoredGrades(JSON.parse(savedGrades)));
     } catch {
       // Ignore unavailable storage
     }
@@ -71,6 +76,15 @@ function WorkbenchPreview() {
     setClinicianName(name);
     try {
       window.localStorage.setItem(CLINICIAN_KEY, name);
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleDoctorIdChange = (id: string) => {
+    setDoctorId(id);
+    try {
+      window.localStorage.setItem(DOCTOR_ID_KEY, id);
     } catch {
       // Ignore storage error
     }
@@ -173,6 +187,17 @@ function WorkbenchPreview() {
               onChange={(e) => handleClinicianChange(e.target.value)}
               placeholder="e.g. Dr. Patel"
               className="w-full rounded-md border border-sidebar-border bg-background px-2.5 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            />
+          </label>
+
+          <label className="block space-y-1 text-xs text-muted-foreground">
+            <span className="font-semibold text-sidebar-foreground">Doctor ID</span>
+            <input
+              type="text"
+              value={doctorId}
+              onChange={(e) => handleDoctorIdChange(e.target.value)}
+              placeholder="e.g. DR-001"
+              className="w-full rounded-md border border-sidebar-border bg-background px-2.5 py-1.5 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             />
           </label>
 
@@ -369,6 +394,7 @@ function WorkbenchPreview() {
                       <th className="px-4 py-3">Clinician Grade</th>
                       <th className="px-4 py-3">AI Grade</th>
                       <th className="px-4 py-3">Agreement</th>
+                      <th className="px-4 py-3">Last Saved</th>
                       <th className="px-4 py-3 text-right">Viewer</th>
                     </tr>
                   </thead>
@@ -408,6 +434,20 @@ function WorkbenchPreview() {
                             )}
                           </td>
                           <td className="px-4 py-3 text-xs font-medium">{agreement}</td>
+                          <td className="px-4 py-3 text-xs">
+                            {clin ? (
+                              <div className="space-y-0.5">
+                                <p className="font-mono font-medium text-foreground">
+                                  {clin.doctorId}
+                                </p>
+                                <p className="font-mono text-[11px] text-muted-foreground">
+                                  {formatAuditTimestamp(clin.gradedAt)}
+                                </p>
+                              </div>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-right">
                             <button
                               type="button"
@@ -431,6 +471,7 @@ function WorkbenchPreview() {
               cases={SAMPLE_CASES}
               selectedId={selectedId}
               clinicianName={clinicianName.trim() || "Clinician"}
+              doctorId={doctorId}
               gradesByImage={gradesByImage}
               onSelectId={setSelectedId}
               onSaveGrade={handleSaveGrade}
