@@ -31,7 +31,7 @@ dr_streamlit/
   requirements.txt
   README.md           setup, dataset download, Cloud Run deploy steps
 ```
-The dataset column mapping follows your dataset choice (ODIR-5K maps patient ID, eye and age directly). I'll check it by running the app headless here with a few sample images and a dummy model, then put the zip in your Files.
+Dataset: ODIR-5K. Its label file gives patient ID, age and left/right images; each eye becomes its own row. I'll check it by running the app headless here with a few sample images and a dummy model, then put the zip in your Files.
 
 ## Technical details
 - Streamlit ≥1.35, pandas, Pillow, scikit-learn (kappa), plotly (matrix), sqlite3 from the standard library; google-cloud-storage is optional.
