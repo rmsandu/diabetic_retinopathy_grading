@@ -150,3 +150,74 @@ def test_download_idrid_rejects_corrupt_archive_before_extracting(
     with pytest.raises(RuntimeError, match="MD5 mismatch"):
         download_data.download_idrid(tmp_path)
     assert not (tmp_path / "idrid" / "B. Disease Grading").exists()
+
+
+def test_check_grade_folders_rejects_shifted_mapping() -> None:
+    download_data.check_grade_folders({str(g): g for g in range(5)})
+    with pytest.raises(ValueError, match="grade folders"):
+        download_data.check_grade_folders({".cache": 0, "0": 1, "1": 2, "2": 3, "3": 4, "4": 5})
+
+
+def test_loss_tracker_matches_torch_losses_across_uneven_batches() -> None:
+    import torch
+    from torch import nn
+
+    from scripts.train_swin import LossTracker
+
+    gen = torch.Generator().manual_seed(0)
+    logits = torch.randn(37, 5, generator=gen)
+    labels = torch.randint(0, 5, (37,), generator=gen)
+    weights = torch.tensor([0.5, 0.9, 0.8, 1.4, 1.3])
+
+    tracker = LossTracker(weights)
+    for chunk in (slice(0, 16), slice(16, 32), slice(32, 37)):  # last batch is short
+        tracker.update(logits[chunk], labels[chunk])
+
+    assert tracker.ce == pytest.approx(float(nn.CrossEntropyLoss()(logits, labels)), rel=1e-6)
+    expected_obj = float(nn.CrossEntropyLoss(weight=weights)(logits, labels))
+    assert tracker.objective == pytest.approx(expected_obj, rel=1e-6)
+
+    unweighted = LossTracker()
+    unweighted.update(logits, labels)
+    assert unweighted.objective == unweighted.ce
+
+    tracker.reset()
+    assert tracker.n == 0 and tracker.ce == 0.0
+
+
+def test_evaluate_split_reports_unweighted_val_loss_and_pinned_qwk() -> None:
+    from types import SimpleNamespace
+
+    import torch
+    from sklearn.metrics import cohen_kappa_score
+    from torch import nn
+    from torch.utils.data import DataLoader, TensorDataset
+
+    from scripts.train_swin import evaluate_split
+
+    class LogitsPassthrough(nn.Module):
+        def forward(self, pixel_values: torch.Tensor) -> SimpleNamespace:
+            return SimpleNamespace(logits=pixel_values)
+
+    # Grade 1 never occurs in labels or predictions: QWK must still use 0..4 spacing.
+    labels = torch.tensor([0, 0, 2, 2, 3, 4, 4, 0])
+    preds = torch.tensor([0, 2, 2, 3, 3, 4, 2, 0])
+    logits = torch.full((8, 5), -2.0)
+    logits[torch.arange(8), preds] = 2.0
+    loader = DataLoader(TensorDataset(logits, labels), batch_size=3)
+    weights = torch.tensor([0.5, 0.9, 0.8, 1.4, 1.3])
+
+    metrics, *_ = evaluate_split(LogitsPassthrough(), loader, torch.device("cpu"), None, weights)
+
+    assert metrics["val_loss"] == pytest.approx(float(nn.CrossEntropyLoss()(logits, labels)))
+    assert metrics["val_train_objective"] == pytest.approx(
+        float(nn.CrossEntropyLoss(weight=weights)(logits, labels))
+    )
+    pinned = cohen_kappa_score(labels, preds, weights="quadratic", labels=list(range(5)))
+    unpinned = cohen_kappa_score(labels, preds, weights="quadratic")
+    assert pinned != pytest.approx(unpinned)  # the case the labels= argument guards against
+    assert metrics["val_qwk"] == pytest.approx(pinned)
+
+    unweighted, *_ = evaluate_split(LogitsPassthrough(), loader, torch.device("cpu"), None)
+    assert "val_train_objective" not in unweighted
+    assert unweighted["val_loss"] == pytest.approx(metrics["val_loss"])

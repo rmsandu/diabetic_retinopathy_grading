@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from PIL import Image
 from sklearn.metrics import (
     accuracy_score,
@@ -31,7 +32,7 @@ from transformers import (
     get_cosine_schedule_with_warmup,
 )
 
-from scripts.download_data import discover_eam_splits
+from scripts.download_data import check_grade_folders, discover_eam_splits
 from src import tracking
 from src.constants import DEFAULT_BACKBONE, ICDR_LABELS, REFERABLE_DR_THRESHOLD
 
@@ -113,17 +114,60 @@ def compute_class_weights(targets: list[int], mode: str, num_classes: int = 5) -
     return torch.tensor(weights, dtype=torch.float32)
 
 
+class LossTracker:
+    """Running means of plain cross-entropy and, with class weights, the weighted objective.
+
+    ``ce`` is always the unweighted per-image cross-entropy, so it is comparable across runs that
+    train with different class weights. ``objective`` is the exact weighted mean that the
+    optimiser minimises: sum(w_i * l_i) / sum(w_i), matching ``nn.CrossEntropyLoss(weight=w)``.
+    """
+
+    def __init__(self, class_weights: torch.Tensor | None = None):
+        self.class_weights = class_weights
+        self.reset()
+
+    def reset(self) -> None:
+        self.ce_sum = 0.0
+        self.n = 0
+        self.weighted_sum = 0.0
+        self.weight_total = 0.0
+
+    @torch.no_grad()
+    def update(self, logits: torch.Tensor, labels: torch.Tensor) -> None:
+        logits = logits.detach().float()
+        self.ce_sum += float(F.cross_entropy(logits, labels, reduction="sum"))
+        self.n += labels.numel()
+        if self.class_weights is not None:
+            w = self.class_weights.to(logits.device)
+            self.weighted_sum += float(F.cross_entropy(logits, labels, weight=w, reduction="sum"))
+            self.weight_total += float(w[labels].sum())
+
+    @property
+    def ce(self) -> float:
+        return self.ce_sum / max(self.n, 1)
+
+    @property
+    def objective(self) -> float:
+        if self.class_weights is None:
+            return self.ce
+        return self.weighted_sum / max(self.weight_total, 1e-12)
+
+
 @torch.no_grad()
 def evaluate_split(
     model: nn.Module,
     loader: DataLoader,
-    criterion: nn.Module,
     device: torch.device,
     amp_dtype: torch.dtype | None,
+    class_weights: torch.Tensor | None = None,
 ) -> tuple[dict[str, float], dict, np.ndarray, np.ndarray]:
-    """Return (scalar metrics, per-class report, labels, preds) for a validation pass."""
+    """Return (scalar metrics, per-class report, labels, preds) for a validation pass.
+
+    ``val_loss`` is unweighted cross-entropy for every run; ``val_train_objective`` (only with
+    class weights) is the weighted loss the run optimises.
+    """
     model.eval()
-    total_loss = 0.0
+    losses = LossTracker(class_weights)
     all_probs: list[np.ndarray] = []
     all_labels: list[int] = []
 
@@ -136,15 +180,13 @@ def evaluate_split(
             enabled=amp_dtype is not None,
         ):
             logits = model(pixel_values=pixel_values).logits
-            loss = criterion(logits, labels)
-        total_loss += float(loss.item()) * labels.size(0)
+        losses.update(logits, labels)
         all_probs.append(torch.softmax(logits.float(), dim=-1).cpu().numpy())
         all_labels.extend(labels.cpu().tolist())
 
     probs = np.concatenate(all_probs, axis=0)
     y_true = np.asarray(all_labels, dtype=np.int64)
     y_pred = probs.argmax(axis=1)
-    n_samples = max(len(y_true), 1)
 
     ref_true = (y_true >= REFERABLE_DR_THRESHOLD).astype(int)
     ref_pred = (y_pred >= REFERABLE_DR_THRESHOLD).astype(int)
@@ -163,15 +205,20 @@ def evaluate_split(
         ref_auroc = float("nan")
 
     metrics = {
-        "val_loss": total_loss / n_samples,
+        "val_loss": losses.ce,
         "val_acc": float(accuracy_score(y_true, y_pred)),
         "val_macro_f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
-        "val_qwk": float(cohen_kappa_score(y_true, y_pred, weights="quadratic")),
+        # labels= pins the 0..4 grade spacing even if a grade is absent from y_true and y_pred.
+        "val_qwk": float(
+            cohen_kappa_score(y_true, y_pred, weights="quadratic", labels=list(range(5)))
+        ),
         "val_macro_auroc": macro_auroc,
         "val_referable_sensitivity": float(tp / max(tp + fn, 1)),
         "val_referable_specificity": float(tn / max(tn + fp, 1)),
         "val_referable_auroc": ref_auroc,
     }
+    if class_weights is not None:
+        metrics["val_train_objective"] = losses.objective
     report = classification_report(
         y_true,
         y_pred,
@@ -236,6 +283,8 @@ def main() -> None:
 
     train_folder = ImageFolder(splits["train"])
     val_folder = ImageFolder(splits["val"])
+    check_grade_folders(train_folder.class_to_idx)
+    check_grade_folders(val_folder.class_to_idx)
 
     train_indices = stratified_subsample_indices(train_folder.targets, args.max_train_samples, args.seed)
     train_subset = Subset(train_folder, train_indices)
@@ -272,7 +321,9 @@ def main() -> None:
     ).to(device)
 
     cw = compute_class_weights(sampled_targets, args.class_weights)
-    criterion = nn.CrossEntropyLoss(weight=cw.to(device) if cw is not None else None)
+    if cw is not None:
+        cw = cw.to(device)
+    criterion = nn.CrossEntropyLoss(weight=cw)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
     steps_per_epoch = max(1, math.ceil(len(train_loader) / args.grad_accum))
@@ -333,10 +384,9 @@ def main() -> None:
         t0 = time.perf_counter()
         model.train()
         optimizer.zero_grad(set_to_none=True)
-        running_loss = 0.0
+        epoch_losses = LossTracker(cw)
+        window_losses = LossTracker(cw)
         running_correct = 0
-        window_loss = 0.0
-        window_count = 0
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
 
@@ -354,11 +404,9 @@ def main() -> None:
                 loss = criterion(logits, labels) / args.grad_accum
 
             loss.backward()
-            batch_loss = float(loss.item()) * args.grad_accum
-            running_loss += batch_loss * labels.size(0)
+            epoch_losses.update(logits, labels)
+            window_losses.update(logits, labels)
             running_correct += int((logits.argmax(dim=-1) == labels).sum().item())
-            window_loss += batch_loss * labels.size(0)
-            window_count += labels.size(0)
 
             if step % args.grad_accum == 0 or step == len(train_loader):
                 grad_norm = float(nn.utils.clip_grad_norm_(model.parameters(), args.max_grad_norm))
@@ -370,32 +418,34 @@ def main() -> None:
                 if run is not None and (
                     global_step % args.log_every == 0 or step == len(train_loader)
                 ):
-                    run.log(
-                        {
-                            "trainer/global_step": global_step,
-                            "train/loss": window_loss / max(window_count, 1),
-                            "train/lr": scheduler.get_last_lr()[0],
-                            "train/grad_norm": grad_norm,
-                            "train/grad_clipped": float(grad_norm > args.max_grad_norm),
-                            "train/epoch_progress": epoch - 1 + step / len(train_loader),
-                        }
-                    )
-                    window_loss, window_count = 0.0, 0
+                    step_payload = {
+                        "trainer/global_step": global_step,
+                        "train/loss": window_losses.ce,
+                        "train/lr": scheduler.get_last_lr()[0],
+                        "train/grad_norm": grad_norm,
+                        "train/grad_clipped": float(grad_norm > args.max_grad_norm),
+                        "train/epoch_progress": epoch - 1 + step / len(train_loader),
+                    }
+                    if cw is not None:
+                        step_payload["train/objective"] = window_losses.objective
+                    run.log(step_payload)
+                    window_losses.reset()
 
-        train_loss = running_loss / max(len(train_ds), 1)
+        train_loss = epoch_losses.ce
         train_acc = running_correct / max(len(train_ds), 1)
         train_elapsed = time.perf_counter() - t0
         peak_mem_gb = (
             torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else None
         )
         val_metrics, val_report, val_true, val_pred = evaluate_split(
-            model, val_loader, criterion, device, amp_dtype
+            model, val_loader, device, amp_dtype, cw
         )
         elapsed = time.perf_counter() - t0
 
         record = {
             "epoch": epoch,
             "train_loss": train_loss,
+            **({"train_objective": epoch_losses.objective} if cw is not None else {}),
             "train_acc": train_acc,
             "epoch_sec": elapsed,
             **val_metrics,
@@ -412,6 +462,7 @@ def main() -> None:
             payload = {
                 "epoch": epoch,
                 "epoch/train_loss": train_loss,
+                **({"epoch/train_objective": epoch_losses.objective} if cw is not None else {}),
                 "epoch/train_acc": train_acc,
                 "epoch/lr_end": scheduler.get_last_lr()[0],
                 "epoch/time_sec": elapsed,

@@ -7,7 +7,10 @@ import json
 import time
 from pathlib import Path
 
-import matplotlib.pyplot as plt
+import matplotlib
+
+matplotlib.use("Agg")  # headless: WSLg sets DISPLAY, and TkAgg crashes at exit off the main thread
+import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np
 import torch
 from PIL import Image
@@ -17,7 +20,7 @@ from torchvision.datasets import ImageFolder
 from tqdm import tqdm
 from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-from scripts.download_data import discover_eam_splits, load_idrid_records
+from scripts.download_data import check_grade_folders, discover_eam_splits, load_idrid_records
 from src import tracking
 from src.calibration import (
     assess_uncertainty,
@@ -60,6 +63,7 @@ class PathLabelDataset(Dataset):
 
 class FolderWithPaths(Dataset):
     def __init__(self, folder: ImageFolder, processor: AutoImageProcessor):
+        check_grade_folders(folder.class_to_idx)
         self.folder = folder
         self.processor = processor
 

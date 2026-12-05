@@ -186,6 +186,17 @@ def discover_eam_splits(eam_root: Path) -> dict[str, Path]:
     )
 
 
+def check_grade_folders(class_to_idx: dict[str, int]) -> None:
+    """Fail unless ImageFolder maps folder '0'..'4' to class index 0..4 exactly.
+
+    QWK and the referable-DR threshold assume class index == ICDR grade; an extra or renamed
+    folder would silently shift that mapping.
+    """
+    expected = {str(grade): grade for grade in range(5)}
+    if class_to_idx != expected:
+        raise ValueError(f"Expected grade folders {expected}, found {class_to_idx}")
+
+
 def summarize_eam(splits: dict[str, Path], verify_images: bool = False) -> None:
     """Print per-split class counts and optionally verify image readability."""
     corrupt = 0

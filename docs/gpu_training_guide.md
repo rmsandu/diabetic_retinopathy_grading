@@ -145,6 +145,7 @@ holding a `train` run and an `evaluate` run. `models/<dir>/wandb_run.json` links
 | train | config: all CLI args, device/GPU, AMP dtype, train/val class counts, class-weight values, param count, effective batch, warmup/total steps | Reproducibility |
 | train | `train/loss`, `train/lr`, `train/grad_norm`, `train/grad_clipped` (every `--log-every` optimizer steps) | Optimisation health / LR schedule |
 | train | `epoch/train_loss`, `epoch/train_acc`, `epoch/generalization_gap_loss`, `epoch/time_sec`, `epoch/train_images_per_sec`, `epoch/peak_gpu_mem_gb` | Over-fitting, throughput, VRAM |
+| train | `train/objective`, `epoch/train_objective`, `val/train_objective` (only with `--class-weights`): the weighted loss being optimised. `train/loss`, `epoch/train_loss` and `val/loss` are always **unweighted** cross-entropy, so they compare across weighting options | Loss comparability |
 | train | `val/loss`, `val/acc`, `val/macro_f1`, `val/qwk`, `val/macro_auroc`, `val/referable_{sensitivity,specificity,auroc}` | Model selection (best = max `val/qwk`) |
 | train | `val/recall_<k>_<grade>`, `val/f1_<k>_<grade>`, `val/per_class_table`, `val/confusion_matrix` (each epoch) | Minority-grade (Mild/Severe NPDR) behaviour |
 | train | summary `best/*`, `epochs_completed`, `early_stopped`, `total_train_time_min` | Run comparison table |

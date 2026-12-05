@@ -89,6 +89,45 @@ def test_undefined_metrics_are_nan_not_zero() -> None:
     assert out["accuracy"] == 1.0
 
 
+def _qwk_textbook(y: np.ndarray, p: np.ndarray, k: int = 5) -> float:
+    """Kaggle DR-competition QWK written out with explicit loops, independent of sklearn."""
+    observed = np.zeros((k, k))
+    for a, b in zip(y, p, strict=True):
+        observed[a, b] += 1
+    w = np.array([[(i - j) ** 2 / (k - 1) ** 2 for j in range(k)] for i in range(k)])
+    expected = np.outer(observed.sum(axis=1), observed.sum(axis=0)) / observed.sum()
+    return float(1 - (w * observed).sum() / (w * expected).sum())
+
+
+def test_qwk_matches_textbook_definition_and_known_values() -> None:
+    rng = np.random.default_rng(0)
+    for _ in range(100):
+        n = int(rng.integers(20, 2000))
+        y = rng.integers(0, 5, n)
+        p = np.clip(y + rng.integers(-2, 3, n) * (rng.random(n) < 0.4), 0, 4)
+        ours = kappa_from_confusion(confusion_counts(y, p), weights="quadratic")
+        assert ours == pytest.approx(_qwk_textbook(y, p), abs=1e-12)
+
+    y = np.repeat(np.arange(5), 100)
+    qwk = lambda p: kappa_from_confusion(confusion_counts(y, p), weights="quadratic")
+    assert qwk(y) == pytest.approx(1.0)
+    assert qwk(4 - y) == pytest.approx(-1.0)
+    # Ordinal: one grade-0 image called grade 4 costs more than one called grade 1.
+    assert qwk(np.r_[[4], y[1:]]) < qwk(np.r_[[1], y[1:]]) < 1.0
+
+
+def test_qwk_keeps_grade_spacing_when_a_grade_is_missing() -> None:
+    # Grade 1 absent from both: sklearn without labels= would treat 0 -> 2 as one step.
+    y = np.array([0, 0, 2, 2, 3, 4])
+    p = np.array([0, 2, 2, 3, 3, 4])
+    ours = kappa_from_confusion(confusion_counts(y, p), weights="quadratic")
+    assert ours == pytest.approx(_qwk_textbook(y, p))
+    assert ours == pytest.approx(
+        cohen_kappa_score(y, p, weights="quadratic", labels=list(range(5)))
+    )
+    assert ours != pytest.approx(cohen_kappa_score(y, p, weights="quadratic"))
+
+
 def test_kappa_is_zero_for_constant_predictions() -> None:
     cm = confusion_counts(np.array([0, 1, 2, 3, 4, 0]), np.zeros(6, dtype=int))
     assert kappa_from_confusion(cm, weights="quadratic") == pytest.approx(0.0)
