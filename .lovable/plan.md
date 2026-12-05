@@ -13,7 +13,7 @@ The live preview here can't run a Streamlit app. Instead I'll write the full Str
 8. **Clinician name** entered at start, so each grade is tied to a clinician.
 
 ## Your model
-`model_adapter.py` has one function, `predict(image) -> (grade, confidence)`, where you load your saved model (PyTorch / TensorFlow / Keras, whichever it is). Scores are computed and cached in the database but never shown before the clinician has graded that image. There's also an option to import scores you already computed from a CSV.
+Your model runs as its own small web service on Google Cloud Run. The package includes `model_service/` (a FastAPI wrapper with a Dockerfile). You put your saved model file in it and fill in one function, `predict(image) -> (grade, confidence)`. The README gives the deploy commands. The Streamlit app sends each image to the service's web address, which you set in the settings, and saves the score. That score stays hidden until the clinician has saved their own grade for that image. Importing scores from a CSV is also supported as a backup.
 
 ## Storage
 SQLite by default (`dr_grading.db`), with tables `images`, `clinician_grades` and `ai_grades`. Images are read from a local folder. There's a setting to read images from a Google Cloud Storage bucket instead.
@@ -25,7 +25,8 @@ dr_streamlit/
   pages/1_Grade.py    viewer + grading
   pages/2_Dashboard.py
   db.py               SQLite schema and queries
-  model_adapter.py    your model goes here
+  model_client.py     calls your Cloud Run model service
+  model_service/      main.py, Dockerfile, requirements.txt (your model goes here)
   metrics.py          kappa, confusion matrix (with tests)
   load_dataset.py     imports the dataset's label CSV
   requirements.txt
