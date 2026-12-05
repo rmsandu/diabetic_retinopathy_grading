@@ -1,6 +1,6 @@
 # Plan: Pre-processing for a Clean EAM Split
 
-Status: **proposed, not implemented.** Decided: 80/10/10 split, synthetic frozen IDs, three loss options (A/B/C). Numbers below come from a dry run on the local EAM copy
+Status: **Steps 1–7 implemented** (`src/clean_split.py`, `scripts/build_clean_split.py`, frozen files in `data/splits/`, split v1 built 2026-12-05); Step 8 (training) in progress. Decided: 80/10/10 split, synthetic frozen IDs, three loss options (A/B/C). Numbers below come from the local EAM copy
 (`data/eam/augmented_resized_V2`, 143,669 files). Background and the issues this fixes are in
 [`results_summary.md`](results_summary.md) §1, §5 and §6.
 
@@ -100,7 +100,7 @@ Sort source photos by (source, then EyePACS patient number numerically and eye, 
 in that order. Patient IDs are numbered in order of first appearance in the same sort. The sort only matters
 once: afterwards the registry file, not the sort, is the source of truth.
 
-**Registry file** `data/splits/eam_id_registry.csv` (committed to git, gzip):
+**Registry file** `data/splits/eam_id_registry.csv.gz` (committed to git):
 
 | Column | Example |
 |---|---|
@@ -123,24 +123,35 @@ once: afterwards the registry file, not the sort, is the source of truth.
    the number is never handed to another image.
 3. **Integrity check on every run.** If the grade or `pixel_md5` of a known `source_key` changes (e.g. a
    re-downloaded dataset), the script stops with an error instead of silently reassigning.
-4. **Pinned hash.** The registry's SHA-256 is stored in `data/splits/eam_id_registry.sha256` and checked by a
+4. **Pinned hash.** The SHA-256 of every frozen file is stored in `data/splits/SHA256SUMS` and checked by a
    test; changing the registry requires an explicit version bump (`v2`) and a prompt-log entry.
-5. **Splits are frozen too.** A split file (`eam_clean_v1.csv`) maps `image_id` → split and is never edited; a
-   different split becomes `eam_clean_v2.csv`.
+5. **Splits are frozen too.** A split file (`eam_clean_v1.csv.gz`) maps `image_id` → split and is never edited; a
+   different split becomes `eam_clean_v2.csv.gz`.
 
 ### Step 4 — Content-based duplicate detection
 
 Filenames do not catch duplicates that were renamed (e.g. the same photo in two source datasets; the public
 APTOS-2019 and EyePACS sets contain known duplicates, and EAM's Messidor images are not identifiable by name).
 
-1. Exact duplicates: MD5 of the decoded pixels.
-2. Near duplicates: perceptual hash (pHash, 64-bit) on the canonical images; pairs with Hamming distance ≤ 6
-   are candidates; confirm with a downscaled-pixel correlation check; spot-check ~50 pairs visually.
-3. Record confirmed duplicates as links between `image_id`s (`duplicates_report.csv`: `image_id_a`,
-   `image_id_b`, distance, grades, decision). Patient IDs are **not** rewritten; the links are used in Step 5 to
-   merge groups. If grades disagree, keep both images in one group and list them in a label-noise report.
-4. Hash all 516 IDRiD images the same way; mark any matching EAM image `excluded:idrid_duplicate` and report the
-   count.
+1. **Exact duplicates:** MD5 of the decoded pixels. Found 106 pairs (99 groups), all APTOS photos stored under
+   two or more ids (a known APTOS-2019 issue); 4 of these groups carry different grades.
+2. **Near duplicates:** cosine similarity of a **vessel-pattern descriptor**: green channel, cropped to the fundus
+   disc, 128×128, high-pass (minus Gaussian blur, σ = 3), rim eroded, clipped, 64×64, unit norm. Computed for all
+   88,710 canonical images and compared all-against-all on the GPU (~1 min).
+   - A 64-bit perceptual hash was tried first and rejected: fundus photos look alike at low frequency, so 3 million
+     pairs fell within Hamming distance 6.
+   - Thresholds chosen by visual inspection of pairs per similarity band: true duplicates score ≥ 0.99, re-shots
+     of the same eye around 0.7–0.8, unrelated photos sharing camera artefacts (dust spots, flare) 0.6–0.8.
+   - Link threshold **0.7**: at 0.6 the artefact pairs chain unrelated photos into groups of up to 468 images; at
+     0.7 the largest group has 67 images. Linking too much only keeps a few unrelated photos in the same split,
+     while linking too little leaks, so the lower of the two safe thresholds was chosen.
+   - Result: 857 links (106 exact, 65 near ≥ 0.9, 686 probable 0.7–0.9); 284 linked pairs have different grades.
+3. Links are recorded between `image_id`s in `data/splits/eam_duplicates.csv` (`image_id_a`, `image_id_b`, kind,
+   similarity, grades, decision). Patient IDs are **not** rewritten; the links are merged into `group_id` in Step 5.
+   Pairs with different grades stay in one group; the file doubles as the label-noise report.
+4. **IDRiD:** the same descriptor for all 516 IDRiD images; EAM photos with similarity ≥ 0.9 to an IDRiD image would
+   be marked `excluded:idrid_duplicate`. Result: **0 matches**; the most similar pair scores 0.644 and is visibly
+   a different eye.
 
 ### Step 5 — Grouping
 
@@ -149,22 +160,23 @@ EyePACS patient, and any photos that are duplicates of each other, always land i
 
 - 41,508 EyePACS patients have both eyes; 4,038 of them have eyes with different grades (handled by
   group-aware stratification).
-- Dry run (before duplicate merging): 47,202 groups.
+- Result: 47,202 patient groups before duplicate merging, **46,716** after; largest group 67 images.
 
 ### Step 6 — Stratified group split 80/10/10 (decided)
 
 `sklearn.model_selection.StratifiedGroupKFold(n_splits=10, shuffle=True, random_state=42)` on the active images
 (label = grade, group = `group_id`): fold 0 → test, fold 1 → val, folds 2–9 → train.
 
-Dry-run result:
+Split v1 (`data/splits/eam_clean_v1.csv.gz`, frozen):
 
 | Split | Images | % | Grade 0 | Grade 1 | Grade 2 | Grade 3 | Grade 4 |
 |---|---|---|---|---|---|---|---|
-| train | 70,967 | 80.0 | 53,718 | 3,406 | 11,299 | 846 | 1,698 |
-| val | 8,871 | 10.0 | 6,715 | 426 | 1,412 | 105 | 213 |
-| test | 8,872 | 10.0 | 6,715 | 426 | 1,413 | 106 | 212 |
+| train | 70,968 | 80.0 | 53,718 | 3,406 | 11,300 | 845 | 1,699 |
+| val | 8,871 | 10.0 | 6,715 | 426 | 1,412 | 106 | 212 |
+| test | 8,871 | 10.0 | 6,715 | 426 | 1,412 | 106 | 212 |
 
-Class proportions identical to within 0.01 percentage points across splits; 0 groups span splits.
+Verified: 0 patients, 0 groups and 0 duplicate pairs span splits; a fresh rebuild is byte-identical
+(`--verify`); the build refuses to overwrite v1.
 
 80/10/10 was chosen to match the paper. Consequence: val and test each hold only ~105 Severe NPDR images, so
 Severe NPDR recall has a 95% CI of roughly ±0.09. This is reported explicitly, and IDRiD (93 Severe NPDR images)

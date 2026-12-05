@@ -62,6 +62,19 @@ uv run python scripts/download_data.py --dataset all --data-dir data
 
 ---
 
+### Clean, patient-grouped split (frozen)
+
+The provided EAM folders contain offline-augmented copies and patient leakage
+(see `docs/clean_split_plan.md`). The clean split and the synthetic ID registry are committed in
+`data/splits/` and are frozen; check that your local images match them:
+```bash
+uv run python -m scripts.build_clean_split --verify
+```
+This re-fingerprints the canonical images (~1 min with a GPU, cached in `data/cache/`), rebuilds the registry
+and split, and fails if anything differs. A new split needs `--version v2`; v1 is never overwritten.
+
+---
+
 ## 3. Two-Minute Pipeline Sanity Check
 
 Run a 2-epoch smoke test on 2,000 stratified images to verify GPU throughput and checkpoint saving before committing to a full run:

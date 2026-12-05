@@ -1,0 +1,50 @@
+{
+  "version": "v1",
+  "seed": 42,
+  "files": 143669,
+  "source_photos": 88763,
+  "image_ids": 88763,
+  "patient_ids": 47211,
+  "active_images": 88710,
+  "excluded": {
+    "excluded:augmented_only": 53
+  },
+  "eam_duplicate_pairs": {
+    "exact": 106,
+    "near": 65,
+    "probable": 686,
+    "grade_mismatch": 284
+  },
+  "idrid_matches": 0,
+  "idrid_best_similarity": 0.644,
+  "groups": 46716,
+  "largest_group_images": 67,
+  "split_counts": {
+    "train": [
+      53718,
+      3406,
+      11300,
+      845,
+      1699
+    ],
+    "val": [
+      6715,
+      426,
+      1412,
+      106,
+      212
+    ],
+    "test": [
+      6715,
+      426,
+      1412,
+      106,
+      212
+    ]
+  },
+  "thresholds": {
+    "link_similarity": 0.7,
+    "near_similarity": 0.9,
+    "idrid_similarity": 0.9
+  }
+}
