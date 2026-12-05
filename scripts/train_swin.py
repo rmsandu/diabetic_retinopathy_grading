@@ -14,7 +14,13 @@ import numpy as np
 import torch
 import torch.nn as nn
 from PIL import Image
-from sklearn.metrics import accuracy_score, cohen_kappa_score, f1_score
+from sklearn.metrics import (
+    accuracy_score,
+    classification_report,
+    cohen_kappa_score,
+    f1_score,
+    roc_auc_score,
+)
 from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import transforms
 from torchvision.datasets import ImageFolder
@@ -26,7 +32,8 @@ from transformers import (
 )
 
 from scripts.download_data import discover_eam_splits
-from src.constants import DEFAULT_BACKBONE, ICDR_LABELS
+from src import tracking
+from src.constants import DEFAULT_BACKBONE, ICDR_LABELS, REFERABLE_DR_THRESHOLD
 
 
 def set_seed(seed: int) -> None:
@@ -113,10 +120,11 @@ def evaluate_split(
     criterion: nn.Module,
     device: torch.device,
     amp_dtype: torch.dtype | None,
-) -> dict[str, float]:
+) -> tuple[dict[str, float], dict, np.ndarray, np.ndarray]:
+    """Return (scalar metrics, per-class report, labels, preds) for a validation pass."""
     model.eval()
     total_loss = 0.0
-    all_preds: list[int] = []
+    all_probs: list[np.ndarray] = []
     all_labels: list[int] = []
 
     for pixel_values, labels in tqdm(loader, desc="Validating", leave=False):
@@ -130,17 +138,49 @@ def evaluate_split(
             logits = model(pixel_values=pixel_values).logits
             loss = criterion(logits, labels)
         total_loss += float(loss.item()) * labels.size(0)
-        preds = torch.argmax(logits, dim=-1)
-        all_preds.extend(preds.cpu().tolist())
+        all_probs.append(torch.softmax(logits.float(), dim=-1).cpu().numpy())
         all_labels.extend(labels.cpu().tolist())
 
-    n_samples = max(len(all_labels), 1)
-    return {
+    probs = np.concatenate(all_probs, axis=0)
+    y_true = np.asarray(all_labels, dtype=np.int64)
+    y_pred = probs.argmax(axis=1)
+    n_samples = max(len(y_true), 1)
+
+    ref_true = (y_true >= REFERABLE_DR_THRESHOLD).astype(int)
+    ref_pred = (y_pred >= REFERABLE_DR_THRESHOLD).astype(int)
+    ref_prob = probs[:, REFERABLE_DR_THRESHOLD:].sum(axis=1)
+    tp = int(np.sum((ref_true == 1) & (ref_pred == 1)))
+    fn = int(np.sum((ref_true == 1) & (ref_pred == 0)))
+    tn = int(np.sum((ref_true == 0) & (ref_pred == 0)))
+    fp = int(np.sum((ref_true == 0) & (ref_pred == 1)))
+    try:
+        macro_auroc = float(roc_auc_score(y_true, probs, multi_class="ovr", average="macro"))
+    except ValueError:
+        macro_auroc = float("nan")
+    try:
+        ref_auroc = float(roc_auc_score(ref_true, ref_prob))
+    except ValueError:
+        ref_auroc = float("nan")
+
+    metrics = {
         "val_loss": total_loss / n_samples,
-        "val_acc": float(accuracy_score(all_labels, all_preds)),
-        "val_macro_f1": float(f1_score(all_labels, all_preds, average="macro", zero_division=0)),
-        "val_qwk": float(cohen_kappa_score(all_labels, all_preds, weights="quadratic")),
+        "val_acc": float(accuracy_score(y_true, y_pred)),
+        "val_macro_f1": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
+        "val_qwk": float(cohen_kappa_score(y_true, y_pred, weights="quadratic")),
+        "val_macro_auroc": macro_auroc,
+        "val_referable_sensitivity": float(tp / max(tp + fn, 1)),
+        "val_referable_specificity": float(tn / max(tn + fp, 1)),
+        "val_referable_auroc": ref_auroc,
     }
+    report = classification_report(
+        y_true,
+        y_pred,
+        labels=list(range(5)),
+        target_names=[ICDR_LABELS[i] for i in range(5)],
+        output_dict=True,
+        zero_division=0,
+    )
+    return metrics, report, y_true, y_pred
 
 
 def main() -> None:
@@ -166,6 +206,18 @@ def main() -> None:
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--num-workers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--log-every",
+        type=int,
+        default=10,
+        help="Log step-level train metrics to W&B every N optimizer steps.",
+    )
+    parser.add_argument(
+        "--wandb-log-model",
+        action="store_true",
+        help="Upload the best checkpoint as a versioned W&B model artifact at the end of training.",
+    )
+    tracking.add_wandb_args(parser)
     args = parser.parse_args()
 
     set_seed(args.seed)
@@ -229,22 +281,64 @@ def main() -> None:
     scheduler = get_cosine_schedule_with_warmup(optimizer, warmup_steps, total_steps)
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
     with (args.output_dir / "training_config.json").open("w", encoding="utf-8") as f:
-        json.dump(
-            {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
-            f,
-            indent=2,
-        )
+        json.dump(config, f, indent=2)
+
+    train_counts = np.bincount(np.asarray(sampled_targets, dtype=np.int64), minlength=5)
+    val_counts = np.bincount(np.asarray(val_folder.targets, dtype=np.int64), minlength=5)
+    run = tracking.init_run(
+        args,
+        job_type="train",
+        group=args.output_dir.name,
+        config={
+            **config,
+            "device": str(device),
+            "device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else str(device),
+            "amp_dtype": str(amp_dtype),
+            "torch_version": torch.__version__,
+            "n_train": len(train_ds),
+            "n_train_full": len(train_folder),
+            "n_val": len(val_ds),
+            "train_class_counts": train_counts.tolist(),
+            "val_class_counts": val_counts.tolist(),
+            "class_weights_values": cw.tolist() if cw is not None else None,
+            "effective_batch_size": args.batch_size * args.grad_accum,
+            "steps_per_epoch": steps_per_epoch,
+            "total_steps": total_steps,
+            "warmup_steps": warmup_steps,
+            "param_count": int(sum(p.numel() for p in model.parameters())),
+            "trainable_param_count": int(
+                sum(p.numel() for p in model.parameters() if p.requires_grad)
+            ),
+        },
+    )
+    if run is not None:
+        run.define_metric("trainer/global_step")
+        run.define_metric("train/*", step_metric="trainer/global_step")
+        run.define_metric("epoch")
+        run.define_metric("epoch/*", step_metric="epoch")
+        run.define_metric("val/*", step_metric="epoch")
+        run.define_metric("val/qwk", summary="max")
+        run.define_metric("val/loss", summary="min")
+        tracking.save_run_reference(run, args.output_dir)
 
     history: list[dict[str, float]] = []
     best_qwk = -1.0
+    best_epoch = 0
     epochs_no_improve = 0
+    global_step = 0
 
     for epoch in range(1, args.epochs + 1):
         t0 = time.perf_counter()
         model.train()
         optimizer.zero_grad(set_to_none=True)
         running_loss = 0.0
+        running_correct = 0
+        window_loss = 0.0
+        window_count = 0
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
 
         pbar = tqdm(enumerate(train_loader, start=1), total=len(train_loader), desc=f"Epoch {epoch}/{args.epochs}")
         for step, (pixel_values, labels) in pbar:
@@ -260,19 +354,52 @@ def main() -> None:
                 loss = criterion(logits, labels) / args.grad_accum
 
             loss.backward()
-            running_loss += float(loss.item()) * args.grad_accum * labels.size(0)
+            batch_loss = float(loss.item()) * args.grad_accum
+            running_loss += batch_loss * labels.size(0)
+            running_correct += int((logits.argmax(dim=-1) == labels).sum().item())
+            window_loss += batch_loss * labels.size(0)
+            window_count += labels.size(0)
 
             if step % args.grad_accum == 0 or step == len(train_loader):
-                nn.utils.clip_grad_norm_(model.parameters(), args.max_grad_norm)
+                grad_norm = float(nn.utils.clip_grad_norm_(model.parameters(), args.max_grad_norm))
                 optimizer.step()
                 scheduler.step()
                 optimizer.zero_grad(set_to_none=True)
+                global_step += 1
+
+                if run is not None and (
+                    global_step % args.log_every == 0 or step == len(train_loader)
+                ):
+                    run.log(
+                        {
+                            "trainer/global_step": global_step,
+                            "train/loss": window_loss / max(window_count, 1),
+                            "train/lr": scheduler.get_last_lr()[0],
+                            "train/grad_norm": grad_norm,
+                            "train/grad_clipped": float(grad_norm > args.max_grad_norm),
+                            "train/epoch_progress": epoch - 1 + step / len(train_loader),
+                        }
+                    )
+                    window_loss, window_count = 0.0, 0
 
         train_loss = running_loss / max(len(train_ds), 1)
-        val_metrics = evaluate_split(model, val_loader, criterion, device, amp_dtype)
+        train_acc = running_correct / max(len(train_ds), 1)
+        train_elapsed = time.perf_counter() - t0
+        peak_mem_gb = (
+            torch.cuda.max_memory_allocated(device) / 1024**3 if device.type == "cuda" else None
+        )
+        val_metrics, val_report, val_true, val_pred = evaluate_split(
+            model, val_loader, criterion, device, amp_dtype
+        )
         elapsed = time.perf_counter() - t0
 
-        record = {"epoch": epoch, "train_loss": train_loss, "epoch_sec": elapsed, **val_metrics}
+        record = {
+            "epoch": epoch,
+            "train_loss": train_loss,
+            "train_acc": train_acc,
+            "epoch_sec": elapsed,
+            **val_metrics,
+        }
         history.append(record)
         print(
             f"Epoch {epoch:02d} | train_loss={train_loss:.4f} | val_loss={val_metrics['val_loss']:.4f} | "
@@ -280,9 +407,36 @@ def main() -> None:
             f"qwk={val_metrics['val_qwk']:.4f} ({elapsed:.1f}s)"
         )
 
-        if val_metrics["val_qwk"] > best_qwk:
+        is_best = val_metrics["val_qwk"] > best_qwk
+        if run is not None:
+            payload = {
+                "epoch": epoch,
+                "epoch/train_loss": train_loss,
+                "epoch/train_acc": train_acc,
+                "epoch/lr_end": scheduler.get_last_lr()[0],
+                "epoch/time_sec": elapsed,
+                "epoch/train_images_per_sec": len(train_ds) / max(train_elapsed, 1e-9),
+                "epoch/generalization_gap_loss": val_metrics["val_loss"] - train_loss,
+                **{f"val/{k.removeprefix('val_')}": v for k, v in val_metrics.items()},
+                **tracking.flatten_per_class(val_report, "val"),
+                "val/per_class_table": tracking.per_class_table(val_report),
+                "val/confusion_matrix": tracking.confusion_matrix_plot(
+                    val_true, val_pred, f"EAM val confusion matrix (epoch {epoch})"
+                ),
+            }
+            if peak_mem_gb is not None:
+                payload["epoch/peak_gpu_mem_gb"] = peak_mem_gb
+            run.log(payload)
+
+        if is_best:
             best_qwk = val_metrics["val_qwk"]
+            best_epoch = epoch
             epochs_no_improve = 0
+            if run is not None:
+                run.summary["best/epoch"] = epoch
+                run.summary["best/val_qwk"] = best_qwk
+                for k, v in val_metrics.items():
+                    run.summary[f"best/{k}"] = v
             model.save_pretrained(args.output_dir)
             processor.save_pretrained(args.output_dir)
             print(f"  -> Saved new best checkpoint (val_qwk={best_qwk:.4f}) to {args.output_dir}")
@@ -294,7 +448,21 @@ def main() -> None:
 
     with (args.output_dir / "training_history.json").open("w", encoding="utf-8") as f:
         json.dump(history, f, indent=2)
-    print(f"Training complete. Best val QWK: {best_qwk:.4f}")
+    print(f"Training complete. Best val QWK: {best_qwk:.4f} (epoch {best_epoch})")
+
+    if run is not None:
+        run.summary["epochs_completed"] = len(history)
+        run.summary["early_stopped"] = len(history) < args.epochs
+        run.summary["total_train_time_min"] = sum(r["epoch_sec"] for r in history) / 60.0
+        if args.wandb_log_model and best_epoch > 0:
+            tracking.log_model_artifact(
+                run,
+                args.output_dir,
+                name=f"swinv2-dr-{run.id}",
+                metadata={"best_epoch": best_epoch, "best_val_qwk": best_qwk, **config},
+                aliases=["best", f"epoch-{best_epoch}"],
+            )
+        run.finish()
 
 
 if __name__ == "__main__":

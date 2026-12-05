@@ -25,6 +25,7 @@ from tqdm import tqdm
 from transformers import AutoImageProcessor, AutoModelForImageClassification
 
 from scripts.download_data import discover_eam_splits, load_idrid_records
+from src import tracking
 from src.calibration import (
     assess_uncertainty,
     compute_ece,
@@ -167,6 +168,51 @@ def compute_cohort_metrics(
     }
 
 
+COHORT_SCALAR_KEYS = (
+    "n_samples",
+    "accuracy",
+    "macro_f1",
+    "macro_auroc",
+    "cohen_kappa",
+    "qwk",
+    "referable_dr_sensitivity",
+    "referable_dr_specificity",
+    "referable_dr_auroc",
+    "ece_before",
+    "ece_after",
+)
+
+
+def log_cohort_to_wandb(run, cohort: str, metrics: dict, plots: dict[str, Path]) -> None:
+    """Push one cohort's scalars (summary), per-class + failure tables, and plots to W&B."""
+    if run is None or tracking.wandb is None:
+        return
+    wandb = tracking.wandb
+    for key in COHORT_SCALAR_KEYS:
+        run.summary[f"eval/{cohort}/{key}"] = metrics[key]
+    run.summary[f"eval/{cohort}/per_class"] = {
+        name: metrics["per_class"].get(name, {}) for name in tracking.CLASS_NAMES
+    }
+
+    cm_table = wandb.Table(columns=["true \\ pred", *tracking.CLASS_NAMES])
+    for i, row in enumerate(metrics["confusion_matrix"]):
+        cm_table.add_data(tracking.CLASS_NAMES[i], *row)
+
+    failure_table = wandb.Table(columns=["image", "true_grade", "pred_grade", "confidence"])
+    for fm in metrics["top_failure_modes"]:
+        failure_table.add_data(fm["image"], fm["true_grade"], fm["pred_grade"], fm["confidence"])
+
+    payload = {
+        f"eval/{cohort}/per_class_table": tracking.per_class_table(metrics["per_class"]),
+        f"eval/{cohort}/confusion_matrix_table": cm_table,
+        f"eval/{cohort}/top_failure_modes": failure_table,
+    }
+    for name, path in plots.items():
+        if path.exists():
+            payload[f"eval/{cohort}/{name}"] = wandb.Image(str(path))
+    run.log(payload)
+
+
 def save_confusion_matrix_plot(cm: list[list[int]], title: str, out_path: Path) -> None:
     arr = np.asarray(cm)
     fig, ax = plt.subplots(figsize=(6.5, 5.5))
@@ -306,6 +352,7 @@ def main() -> None:
     parser.add_argument("--num-workers", type=int, default=4)
     parser.add_argument("--skip-eam", action="store_true")
     parser.add_argument("--skip-idrid", action="store_true")
+    tracking.add_wandb_args(parser)
     args = parser.parse_args()
 
     device = torch.device(
@@ -314,6 +361,35 @@ def main() -> None:
     processor = AutoImageProcessor.from_pretrained(args.model_dir)
     model = AutoModelForImageClassification.from_pretrained(args.model_dir).to(device)
     model.eval()
+
+    # Link to the training run recorded next to the checkpoint (same project + group).
+    train_ref = tracking.load_run_reference(args.model_dir) or {}
+    eval_config = {
+        "model_dir": str(args.model_dir),
+        "device": str(device),
+        "batch_size": args.batch_size,
+        "train_run_id": train_ref.get("id"),
+        "train_run_url": train_ref.get("url"),
+        "uncertainty_max_prob": DEFAULT_UNCERTAINTY_MAX_PROB,
+        "uncertainty_margin": DEFAULT_UNCERTAINTY_MARGIN,
+    }
+    train_cfg_path = args.model_dir / "training_config.json"
+    if train_cfg_path.exists():
+        with train_cfg_path.open("r", encoding="utf-8") as f:
+            eval_config["train_config"] = json.load(f)
+    run = tracking.init_run(
+        args,
+        job_type="evaluate",
+        config=eval_config,
+        group=train_ref.get("group") or args.model_dir.name,
+        name=f"{train_ref['name']}-eval" if train_ref.get("name") else None,
+        project=train_ref.get("project"),
+    )
+    if run is not None and train_ref.get("model_artifact"):
+        try:
+            run.use_artifact(train_ref["model_artifact"])
+        except Exception as exc:  # lineage is nice-to-have; never block evaluation on it
+            print(f"[WARN] Could not link model artifact {train_ref['model_artifact']}: {exc}")
 
     temperature = 1.0
     cal_summary: dict | None = None
@@ -334,6 +410,9 @@ def main() -> None:
         with (args.model_dir / CALIBRATION_FILENAME).open("w", encoding="utf-8") as f:
             json.dump(cal_payload, f, indent=2)
         print(f"Fitted temperature T={temperature:.4f} (ECE {cal_summary['ece_before']:.4f} -> {cal_summary['ece_after']:.4f})")
+        if run is not None:
+            for key, value in cal_summary.items():
+                run.summary[f"eval/calibration/{key}"] = value
 
         test_ds = FolderWithPaths(ImageFolder(splits["test"]), processor)
         test_loader = DataLoader(test_ds, batch_size=args.batch_size, num_workers=args.num_workers)
@@ -351,6 +430,15 @@ def main() -> None:
             test_labels,
             args.model_dir / "reliability_diagram.png",
         )
+        log_cohort_to_wandb(
+            run,
+            "eam_test",
+            eam_metrics,
+            {
+                "confusion_matrix": args.model_dir / "confusion_matrix_eam.png",
+                "reliability_diagram": args.model_dir / "reliability_diagram.png",
+            },
+        )
 
     if not args.skip_idrid:
         records = load_idrid_records(args.idrid_dir)
@@ -367,6 +455,21 @@ def main() -> None:
                 "IDRiD External Validation Confusion Matrix",
                 args.model_dir / "confusion_matrix_idrid.png",
             )
+            save_reliability_diagram(
+                softmax_np(id_logits, 1.0),
+                softmax_np(id_logits, temperature),
+                id_labels,
+                args.model_dir / "reliability_diagram_idrid.png",
+            )
+            log_cohort_to_wandb(
+                run,
+                "idrid_external",
+                id_metrics,
+                {
+                    "confusion_matrix": args.model_dir / "confusion_matrix_idrid.png",
+                    "reliability_diagram": args.model_dir / "reliability_diagram_idrid.png",
+                },
+            )
 
     summary["calibration"] = cal_summary
     summary["sanity_checks"] = run_sanity_checks(model, processor, device, temperature)
@@ -375,6 +478,24 @@ def main() -> None:
     with (args.model_dir / EVAL_SUMMARY_FILENAME).open("w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     print(f"Saved evaluation summary to {args.model_dir / EVAL_SUMMARY_FILENAME}")
+
+    if run is not None:
+        run.summary["eval/temperature"] = temperature
+        for name, res in summary["sanity_checks"].items():
+            for key in ("pred_grade", "max_prob", "normalized_entropy", "is_uncertain"):
+                run.summary[f"eval/sanity/{name}/{key}"] = res[key]
+        for key, value in summary["hardware_profile"].items():
+            run.summary[f"eval/hardware/{key}"] = value
+        eval_files = [
+            args.model_dir / EVAL_SUMMARY_FILENAME,
+            args.model_dir / CALIBRATION_FILENAME,
+        ]
+        artifact = tracking.wandb.Artifact(name=f"eval-{run.id}", type="evaluation")
+        for path in [*eval_files, *sorted(args.model_dir.glob("*.png"))]:
+            if path.exists():
+                artifact.add_file(str(path))
+        run.log_artifact(artifact)
+        run.finish()
 
 
 if __name__ == "__main__":

@@ -11,14 +11,41 @@ git clone <YOUR_REPO_URL> retina_DR
 cd retina_DR
 git checkout gpu-swin-training
 
-# Install uv if not present, then sync Python 3.12 + training extras
-uv sync --extra train --extra dev
+# Install uv if not present (installs to ~/.local/bin)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Keep uv's wheel cache on the Windows drive: torch + CUDA libs are ~6 GB and the WSL root
+# disk is small. Add these two lines to ~/.bashrc so every `uv` call uses them.
+export UV_CACHE_DIR=/mnt/c/Users/Raluca/.cache/uv
+export UV_LINK_MODE=copy   # cache and .venv can't hardlink across WSL/NTFS boundaries
+
+# Sync Python 3.12 + training/dev/explainability extras into ./.venv (~7 GB)
+uv sync --extra train --extra dev --extra explain
 ```
+
+> On Linux, `torch`/`torchvision` are pinned to the PyTorch **CUDA 12.6** wheel index
+> (`[tool.uv.sources]` in `pyproject.toml`). The default PyPI build (CUDA 13.2) crashes with
+> `munmap_chunk(): invalid pointer` on `torch.cuda.is_available()` under WSL with driver 610.x.
+> macOS still resolves the PyPI build (MPS).
 
 Verify CUDA & `bf16` support:
 ```bash
 uv run python -c "import torch; print('CUDA:', torch.cuda.is_available(), torch.cuda.get_device_name(0), 'bf16:', torch.cuda.is_bf16_supported())"
 ```
+
+> Run the training/evaluation scripts as modules (`python -m scripts.<name>`) from the repo root:
+> they import `scripts.*` / `src.*`, which fails with `No module named 'scripts'` when launched as
+> `python scripts/<name>.py`.
+
+### Weights & Biases login
+`wandb` ships with the `train` extra. Authenticate once (or export `WANDB_API_KEY`):
+```bash
+uv run wandb login
+```
+Tracking is **on by default** (`--wandb-mode online`, project `dr-grading-swinv2`). Use
+`--wandb-mode offline` on a flaky connection (then `uv run wandb sync wandb/offline-run-*`) or
+`--wandb-mode disabled` to turn it off. `WANDB_PROJECT` / `WANDB_ENTITY` / `WANDB_MODE` env vars
+are respected.
 
 ---
 
@@ -41,7 +68,7 @@ uv run python scripts/download_data.py --dataset all --data-dir data
 
 Run a 2-epoch smoke test on 2,000 stratified images to verify GPU throughput and checkpoint saving before committing to a full run:
 ```bash
-uv run python scripts/train_swin.py \
+uv run python -m scripts.train_swin \
   --eam-dir data/eam \
   --output-dir models/swinv2_dr_smoke \
   --max-train-samples 2000 \
@@ -58,7 +85,7 @@ Matches the PLOS One paper's hyperparameters (`AdamW`, `lr=4e-4`, cosine schedul
 
 **Option A — Fast Stratified MVP (~15–20 min on RTX 4090):**
 ```bash
-uv run python scripts/train_swin.py \
+uv run python -m scripts.train_swin \
   --eam-dir data/eam \
   --output-dir models/swinv2_dr \
   --max-train-samples 30000 \
@@ -71,7 +98,7 @@ uv run python scripts/train_swin.py \
 
 **Option B — Full EAM Training (~45–60 min on RTX 4090):**
 ```bash
-uv run python scripts/train_swin.py \
+uv run python -m scripts.train_swin \
   --eam-dir data/eam \
   --output-dir models/swinv2_dr \
   --max-train-samples 0 \
@@ -81,7 +108,10 @@ uv run python scripts/train_swin.py \
   --grad-accum 4 \
   --lr 4e-4
 ```
-*(Optional: test `--class-weights sqrt --augment light` in a separate `--output-dir models/swinv2_dr_weighted` to compare Severe NPDR recall.)*
+*(Optional: test `--class-weights sqrt --augment light` in a separate `--output-dir models/swinv2_dr_weighted` to compare Severe NPDR recall — `val/recall_3_severe_npdr` in W&B.)*
+
+Add `--wandb-log-model` to upload the best checkpoint (~110 MB) as a versioned W&B model artifact
+(aliases `best`, `epoch-N`); the evaluation run then records it as its input for lineage.
 
 ---
 
@@ -90,11 +120,32 @@ uv run python scripts/train_swin.py \
 Fits Temperature Scaling on EAM `val`, evaluates on EAM `test` (internal) and IDRiD (external), runs blank/noise sanity checks, profiles RTX 4090 latency/VRAM, and exports PNG plots + `eval_summary.json`:
 
 ```bash
-uv run python scripts/evaluate_model.py \
+uv run python -m scripts.evaluate_model \
   --model-dir models/swinv2_dr \
   --eam-dir data/eam \
   --idrid-dir data/idrid
 ```
+
+---
+
+### What gets logged to W&B
+
+Each checkpoint dir is one W&B **group** (default: the `--output-dir` name, e.g. `swinv2_dr`)
+holding a `train` run and an `evaluate` run. `models/<dir>/wandb_run.json` links them.
+
+| Run | Key / panel | Purpose |
+| --- | --- | --- |
+| train | config: all CLI args, device/GPU, AMP dtype, train/val class counts, class-weight values, param count, effective batch, warmup/total steps | Reproducibility |
+| train | `train/loss`, `train/lr`, `train/grad_norm`, `train/grad_clipped` (every `--log-every` optimizer steps) | Optimisation health / LR schedule |
+| train | `epoch/train_loss`, `epoch/train_acc`, `epoch/generalization_gap_loss`, `epoch/time_sec`, `epoch/train_images_per_sec`, `epoch/peak_gpu_mem_gb` | Over-fitting, throughput, VRAM |
+| train | `val/loss`, `val/acc`, `val/macro_f1`, `val/qwk`, `val/macro_auroc`, `val/referable_{sensitivity,specificity,auroc}` | Model selection (best = max `val/qwk`) |
+| train | `val/recall_<k>_<grade>`, `val/f1_<k>_<grade>`, `val/per_class_table`, `val/confusion_matrix` (each epoch) | Minority-grade (Mild/Severe NPDR) behaviour |
+| train | summary `best/*`, `epochs_completed`, `early_stopped`, `total_train_time_min` | Run comparison table |
+| evaluate | `eval/calibration/{temperature,nll_before,nll_after,ece_before,ece_after}` | Temperature scaling on EAM val |
+| evaluate | `eval/{eam_test,idrid_external}/{accuracy,macro_f1,macro_auroc,cohen_kappa,qwk,referable_dr_*,ece_before,ece_after,n_samples}` | Internal vs external validation |
+| evaluate | `eval/<cohort>/{confusion_matrix,reliability_diagram}` images, `per_class_table`, `confusion_matrix_table`, `top_failure_modes` tables | Error analysis |
+| evaluate | `eval/sanity/{blank_black,gaussian_noise}/*`, `eval/hardware/{p50_ms,p95_ms,mean_ms,peak_vram_mb,param_count}` | OOD sanity checks, latency profile |
+| evaluate | artifact `eval-<run id>` (eval_summary.json, calibration.json, PNGs) | Audit trail |
 
 ---
 

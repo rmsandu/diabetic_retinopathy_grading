@@ -22,3 +22,6 @@ artifacts/
 .DS_Store
 .env
 kaggle.json
+
+# Experiment tracking (offline runs / local cache)
+wandb/
