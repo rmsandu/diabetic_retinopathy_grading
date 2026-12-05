@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from sklearn.metrics import (
     accuracy_score,
+    balanced_accuracy_score,
     cohen_kappa_score,
     f1_score,
     roc_auc_score,
@@ -40,6 +41,7 @@ def _sklearn_reference(labels: np.ndarray, probs: np.ndarray) -> dict[str, float
     ref_pred = preds >= 2
     return {
         "accuracy": accuracy_score(labels, preds),
+        "balanced_accuracy": balanced_accuracy_score(labels, preds),
         "macro_f1": f1_score(labels, preds, average="macro", zero_division=0),
         "macro_auroc": roc_auc_score(labels, probs, multi_class="ovr", average="macro"),
         "cohen_kappa": cohen_kappa_score(labels, preds),
@@ -242,3 +244,40 @@ def test_compute_cohort_metrics_can_disable_bootstrap() -> None:
     metrics = compute_cohort_metrics(logits, labels, paths, temperature=1.0, n_bootstrap=0)
     assert "confidence_intervals" not in metrics
     assert format_with_ci(metrics, "accuracy") == f"{metrics['accuracy']:.4f}"
+
+
+def test_balanced_accuracy_ignores_grades_absent_from_labels() -> None:
+    labels = np.array([0, 0, 0, 2, 2])
+    probs = np.eye(5)[[0, 0, 1, 2, 4]]
+    assert scalar_metrics(labels, probs)["balanced_accuracy"] == pytest.approx((2 / 3 + 1 / 2) / 2)
+
+
+def test_group_bootstrap_resamples_whole_groups() -> None:
+    labels, logits = _synthetic_cohort(600, seed=4)
+    probs = softmax_np(logits)
+    # Duplicate every image: with image resampling the copies look like independent evidence.
+    labels2, probs2 = np.repeat(labels, 2), np.repeat(probs, 2, axis=0)
+    groups = np.repeat(np.arange(600), 2)
+    image = bootstrap_ci(labels2, probs2, n_bootstrap=300, seed=1)
+    grouped = bootstrap_ci(labels2, probs2, n_bootstrap=300, seed=1, groups=groups)
+    single = bootstrap_ci(labels, probs, n_bootstrap=300, seed=1)
+
+    def width(ci: dict) -> float:
+        acc = ci["metrics"]["accuracy"]
+        return acc["high"] - acc["low"]
+
+    assert grouped["unit"] == "group" and grouped["n_units"] == 600
+    assert image["unit"] == "image" and image["n_units"] == 1200
+    assert width(grouped) > 1.25 * width(image)  # ~sqrt(2) wider
+    assert width(grouped) == pytest.approx(width(single), rel=0.15)
+    with pytest.raises(ValueError, match="one entry per image"):
+        bootstrap_ci(labels, probs, n_bootstrap=5, groups=groups)
+
+
+def test_compute_cohort_metrics_passes_groups_to_bootstrap() -> None:
+    labels, logits = _synthetic_cohort(80, seed=5)
+    paths = [f"img_{i}.png" for i in range(len(labels))]
+    groups = np.arange(80) // 2
+    metrics = compute_cohort_metrics(logits, labels, paths, 1.0, n_bootstrap=20, groups=groups)
+    assert metrics["confidence_intervals"]["unit"] == "group"
+    assert metrics["confidence_intervals"]["n_units"] == 40

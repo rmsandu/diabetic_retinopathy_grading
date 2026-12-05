@@ -29,6 +29,7 @@ from src.calibration import (
     normalized_entropy,
     softmax_np,
 )
+from src.clean_split import load_clean_split, sha256_file
 from src.constants import (
     CALIBRATION_FILENAME,
     DEFAULT_UNCERTAINTY_MARGIN,
@@ -103,6 +104,7 @@ def collect_logits(
 # Metrics that get a bootstrap CI (everything computed from the calibrated probabilities).
 CI_METRIC_KEYS = (
     "accuracy",
+    "balanced_accuracy",
     "macro_f1",
     "macro_auroc",
     "cohen_kappa",
@@ -122,7 +124,12 @@ def compute_cohort_metrics(
     n_bootstrap: int = DEFAULT_N_BOOTSTRAP,
     ci_level: float = DEFAULT_CI_LEVEL,
     bootstrap_seed: int = DEFAULT_BOOTSTRAP_SEED,
+    groups: np.ndarray | None = None,
 ) -> dict:
+    """Point metrics, confusion matrix, failure modes and bootstrap CIs for one cohort.
+
+    ``groups`` (patient/duplicate group per image) switches the bootstrap to resampling groups.
+    """
     probs_raw = softmax_np(logits, temperature=1.0)
     probs_cal = softmax_np(logits, temperature=temperature)
     preds = np.argmax(probs_cal, axis=1)
@@ -163,7 +170,7 @@ def compute_cohort_metrics(
     }
 
     if n_bootstrap > 0:
-        ci = bootstrap_ci(labels, probs_cal, n_bootstrap, ci_level, bootstrap_seed)
+        ci = bootstrap_ci(labels, probs_cal, n_bootstrap, ci_level, bootstrap_seed, groups=groups)
         # Calibrated probabilities are bootstrapped, so the generic "ece" is the post-scaling ECE.
         ci["metrics"]["ece_after"] = ci["metrics"].pop("ece")
         metrics["confidence_intervals"] = ci
@@ -181,7 +188,12 @@ def format_with_ci(metrics: dict, key: str) -> str:
 
 def print_cohort_summary(cohort: str, metrics: dict) -> None:
     ci = metrics.get("confidence_intervals")
-    level = f" ({ci['ci_level']:.0%} CI, {ci['n_bootstrap']} bootstrap resamples)" if ci else ""
+    level = (
+        f" ({ci['ci_level']:.0%} CI, {ci['n_bootstrap']} bootstrap resamples of "
+        f"{ci['n_units']} {ci['unit']}s)"
+        if ci
+        else ""
+    )
     print(f"{cohort} n={metrics['n_samples']}{level}")
     for key in CI_METRIC_KEYS:
         print(f"  {key:<26} {format_with_ci(metrics, key)}")
@@ -190,6 +202,7 @@ def print_cohort_summary(cohort: str, metrics: dict) -> None:
 COHORT_SCALAR_KEYS = (
     "n_samples",
     "accuracy",
+    "balanced_accuracy",
     "macro_f1",
     "macro_auroc",
     "cohen_kappa",
@@ -213,6 +226,7 @@ def log_cohort_to_wandb(run, cohort: str, metrics: dict, plots: dict[str, Path])
     if ci is not None:
         run.summary[f"eval/{cohort}/ci_level"] = ci["ci_level"]
         run.summary[f"eval/{cohort}/n_bootstrap"] = ci["n_bootstrap"]
+        run.summary[f"eval/{cohort}/bootstrap_unit"] = ci["unit"]
         for key, bounds in ci["metrics"].items():
             run.summary[f"eval/{cohort}/{key}_ci_low"] = bounds["low"]
             run.summary[f"eval/{cohort}/{key}_ci_high"] = bounds["high"]
@@ -355,7 +369,9 @@ def profile_hardware(
         latencies.append((time.perf_counter() - t0) * 1000.0)
 
     peak_mem_mb = (
-        float(torch.cuda.max_memory_allocated(device) / (1024**2)) if device.type == "cuda" else None
+        float(torch.cuda.max_memory_allocated(device) / (1024**2))
+        if device.type == "cuda"
+        else None
     )
     param_count = int(sum(p.numel() for p in model.parameters()))
     return {
@@ -376,6 +392,17 @@ def main() -> None:
     parser.add_argument("--idrid-dir", type=Path, default=Path("data/idrid"))
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--num-workers", type=int, default=4)
+    parser.add_argument(
+        "--split-manifest",
+        type=Path,
+        default=None,
+        help="Frozen clean split (e.g. data/splits/eam_clean_v1.csv.gz) instead of the EAM folders. "
+        "Its test CIs resample patient groups.",
+    )
+    parser.add_argument(
+        "--id-registry", type=Path, default=Path("data/splits/eam_id_registry.csv.gz")
+    )
+    parser.add_argument("--eam-root", type=Path, default=Path("data/eam/augmented_resized_V2"))
     parser.add_argument("--skip-eam", action="store_true")
     parser.add_argument("--skip-idrid", action="store_true")
     parser.add_argument(
@@ -394,9 +421,12 @@ def main() -> None:
         parser.error("--ci-level must be in (0, 1)")
     ci_args = (args.n_bootstrap, args.ci_level, args.bootstrap_seed)
 
-
     device = torch.device(
-        "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+        "cuda"
+        if torch.cuda.is_available()
+        else "mps"
+        if torch.backends.mps.is_available()
+        else "cpu"
     )
     processor = AutoImageProcessor.from_pretrained(args.model_dir)
     model = AutoModelForImageClassification.from_pretrained(args.model_dir).to(device)
@@ -416,6 +446,9 @@ def main() -> None:
         "ci_level": args.ci_level,
         "bootstrap_seed": args.bootstrap_seed,
     }
+    if args.split_manifest is not None:
+        eval_config["split_manifest"] = args.split_manifest.name
+        eval_config["split_manifest_sha256"] = sha256_file(args.split_manifest)
     train_cfg_path = args.model_dir / "training_config.json"
     if train_cfg_path.exists():
         with train_cfg_path.open("r", encoding="utf-8") as f:
@@ -439,10 +472,21 @@ def main() -> None:
     summary: dict = {"model_dir": str(args.model_dir), "cohorts": {}}
 
     if not args.skip_eam:
-        splits = discover_eam_splits(args.eam_dir)
-        val_ds = FolderWithPaths(ImageFolder(splits["val"]), processor)
+        test_groups: np.ndarray | None = None
+        if args.split_manifest is not None:
+            clean = load_clean_split(args.split_manifest, args.id_registry, args.eam_root)
+            val_ds: Dataset = PathLabelDataset(clean["val"], processor)
+            test_ds: Dataset = PathLabelDataset(clean["test"], processor)
+            group_of = {r["file_path"]: r["group_id"] for r in clean["test"]}
+            summary["split_manifest"] = args.split_manifest.name
+        else:
+            splits = discover_eam_splits(args.eam_dir)
+            val_ds = FolderWithPaths(ImageFolder(splits["val"]), processor)
+            test_ds = FolderWithPaths(ImageFolder(splits["test"]), processor)
         val_loader = DataLoader(val_ds, batch_size=args.batch_size, num_workers=args.num_workers)
-        val_logits, val_labels, _ = collect_logits(model, val_loader, device, "EAM Val (Calibration)")
+        val_logits, val_labels, _ = collect_logits(
+            model, val_loader, device, "EAM Val (Calibration)"
+        )
         cal_summary = fit_temperature(val_logits, val_labels)
         temperature = cal_summary["temperature"]
         cal_payload = {
@@ -452,16 +496,21 @@ def main() -> None:
         }
         with (args.model_dir / CALIBRATION_FILENAME).open("w", encoding="utf-8") as f:
             json.dump(cal_payload, f, indent=2)
-        print(f"Fitted temperature T={temperature:.4f} (ECE {cal_summary['ece_before']:.4f} -> {cal_summary['ece_after']:.4f})")
+        print(
+            f"Fitted temperature T={temperature:.4f} (ECE {cal_summary['ece_before']:.4f} -> {cal_summary['ece_after']:.4f})"
+        )
         if run is not None:
             for key, value in cal_summary.items():
                 run.summary[f"eval/calibration/{key}"] = value
 
-        test_ds = FolderWithPaths(ImageFolder(splits["test"]), processor)
         test_loader = DataLoader(test_ds, batch_size=args.batch_size, num_workers=args.num_workers)
-        test_logits, test_labels, test_paths = collect_logits(model, test_loader, device, "EAM Test")
+        test_logits, test_labels, test_paths = collect_logits(
+            model, test_loader, device, "EAM Test"
+        )
+        if args.split_manifest is not None:
+            test_groups = np.array([group_of[p] for p in test_paths])
         eam_metrics = compute_cohort_metrics(
-            test_logits, test_labels, test_paths, temperature, *ci_args
+            test_logits, test_labels, test_paths, temperature, *ci_args, groups=test_groups
         )
         print_cohort_summary("EAM test", eam_metrics)
         summary["cohorts"]["eam_test"] = eam_metrics
@@ -489,11 +538,17 @@ def main() -> None:
     if not args.skip_idrid:
         records = load_idrid_records(args.idrid_dir)
         if not records:
-            print(f"[WARN] No IDRiD records found in {args.idrid_dir}; skipping external validation.")
+            print(
+                f"[WARN] No IDRiD records found in {args.idrid_dir}; skipping external validation."
+            )
         else:
             idrid_ds = PathLabelDataset(records, processor)
-            idrid_loader = DataLoader(idrid_ds, batch_size=args.batch_size, num_workers=args.num_workers)
-            id_logits, id_labels, id_paths = collect_logits(model, idrid_loader, device, "IDRiD External")
+            idrid_loader = DataLoader(
+                idrid_ds, batch_size=args.batch_size, num_workers=args.num_workers
+            )
+            id_logits, id_labels, id_paths = collect_logits(
+                model, idrid_loader, device, "IDRiD External"
+            )
             id_metrics = compute_cohort_metrics(
                 id_logits, id_labels, id_paths, temperature, *ci_args
             )

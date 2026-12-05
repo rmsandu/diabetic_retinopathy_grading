@@ -145,6 +145,13 @@ uv run python -m scripts.train_swin $COMMON --loss focal --focal-gamma 2 --class
 `val/loss` stays plain cross-entropy in all three; the optimised loss is `*/train_objective`.
 `val/balanced_acc` and `val/kappa` (unweighted) are logged for comparison with the paper.
 
+Evaluate each run on the clean test split (temperature fitted on the clean val split). With
+`--split-manifest` the bootstrap resamples patient groups (4,660 in test) instead of images:
+```bash
+uv run python -m scripts.evaluate_model --model-dir models/clean_v1_A_ce \
+  --split-manifest data/splits/eam_clean_v1.csv.gz
+```
+
 ---
 
 ## 5. Calibration, External Validation & Hardware Profiling
