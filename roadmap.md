@@ -6,3 +6,5 @@
 - [x] Assemble clean ZIP deliverable in `/mnt/documents/dr-grading-workbench-streamlit.zip`
 - [x] Build interactive UI preview in Lovable (`/`) matching the Streamlit clinical dark workbench so user can preview and interact with it live
 - [x] Verify Lovable preview in browser and commit changes
+
+- [x] Add full-screen fundus viewing with mobile-compatible controls and verify desktop/mobile interactions

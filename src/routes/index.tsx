@@ -60,7 +60,8 @@ function WorkbenchPreview() {
       const savedName = window.localStorage.getItem(CLINICIAN_KEY);
       if (savedName) setClinicianName(savedName);
       const savedGrades = window.localStorage.getItem(STORAGE_KEY);
-      if (savedGrades) setGradesByImage(JSON.parse(savedGrades) as Record<string, ClinicianGradeRecord>);
+      if (savedGrades)
+        setGradesByImage(JSON.parse(savedGrades) as Record<string, ClinicianGradeRecord>);
     } catch {
       // Ignore unavailable storage
     }
@@ -94,7 +95,8 @@ function WorkbenchPreview() {
       const ai = getAiScoreIfUnblinded(c.imageId, clin);
       if (eyeFilter !== "all" && c.eye !== eyeFilter) return false;
       if (c.age < minAge || c.age > maxAge) return false;
-      if (q && !c.patientId.toLowerCase().includes(q) && !c.imageId.toLowerCase().includes(q)) return false;
+      if (q && !c.patientId.toLowerCase().includes(q) && !c.imageId.toLowerCase().includes(q))
+        return false;
       if (statusFilter === "graded" && !clin) return false;
       if (statusFilter === "not_graded" && clin) return false;
       if (clinGradeFilter !== "all" && (!clin || clin.grade !== clinGradeFilter)) return false;
@@ -104,7 +106,17 @@ function WorkbenchPreview() {
       if (agreementFilter === "disagree" && (!clin || !ai || clin.grade === ai.grade)) return false;
       return true;
     });
-  }, [eyeFilter, minAge, maxAge, searchQuery, statusFilter, clinGradeFilter, aiGradeFilter, agreementFilter, gradesByImage]);
+  }, [
+    eyeFilter,
+    minAge,
+    maxAge,
+    searchQuery,
+    statusFilter,
+    clinGradeFilter,
+    aiGradeFilter,
+    agreementFilter,
+    gradesByImage,
+  ]);
 
   const openCase = (imageId: string) => {
     setSelectedId(imageId);
@@ -118,8 +130,12 @@ function WorkbenchPreview() {
     <div className="flex min-h-screen flex-col bg-background text-foreground lg:flex-row">
       <aside className="w-full shrink-0 border-b border-sidebar-border bg-sidebar p-4 lg:w-72 lg:border-b-0 lg:border-r">
         <div className="mb-4">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-primary">Streamlit UI Preview</p>
-          <h1 className="text-lg font-bold tracking-tight text-sidebar-foreground">DR Grading Workbench</h1>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-primary">
+            Streamlit UI Preview
+          </p>
+          <h1 className="text-lg font-bold tracking-tight text-sidebar-foreground">
+            DR Grading Workbench
+          </h1>
         </div>
 
         <nav className="mb-5 grid grid-cols-3 gap-1.5 lg:grid-cols-1" aria-label="Workbench pages">
@@ -162,7 +178,9 @@ function WorkbenchPreview() {
 
           {activeTab === "cases" && (
             <div className="space-y-3 border-t border-sidebar-border pt-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Case Filters</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Case Filters
+              </p>
 
               <label className="block space-y-1 text-xs text-muted-foreground">
                 <span>Patient ID or Image ID</span>
@@ -195,7 +213,9 @@ function WorkbenchPreview() {
                   <span>Status</span>
                   <select
                     value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value as "all" | "not_graded" | "graded")}
+                    onChange={(e) =>
+                      setStatusFilter(e.target.value as "all" | "not_graded" | "graded")
+                    }
                     className="w-full rounded-md border border-sidebar-border bg-background px-2 py-1.5 text-sm text-foreground"
                   >
                     <option value="all">All</option>
@@ -236,7 +256,9 @@ function WorkbenchPreview() {
                   <select
                     value={String(clinGradeFilter)}
                     onChange={(e) =>
-                      setClinGradeFilter(e.target.value === "all" ? "all" : (Number(e.target.value) as DRGrade))
+                      setClinGradeFilter(
+                        e.target.value === "all" ? "all" : (Number(e.target.value) as DRGrade),
+                      )
                     }
                     className="w-full rounded-md border border-sidebar-border bg-background px-2 py-1.5 text-xs text-foreground"
                   >
@@ -253,7 +275,9 @@ function WorkbenchPreview() {
                   <select
                     value={String(aiGradeFilter)}
                     onChange={(e) =>
-                      setAiGradeFilter(e.target.value === "all" ? "all" : (Number(e.target.value) as DRGrade))
+                      setAiGradeFilter(
+                        e.target.value === "all" ? "all" : (Number(e.target.value) as DRGrade),
+                      )
                     }
                     className="w-full rounded-md border border-sidebar-border bg-background px-2 py-1.5 text-xs text-foreground"
                   >
@@ -271,7 +295,9 @@ function WorkbenchPreview() {
                 <span>Agreement (graded cases only)</span>
                 <select
                   value={agreementFilter}
-                  onChange={(e) => setAgreementFilter(e.target.value as "all" | "agree" | "disagree")}
+                  onChange={(e) =>
+                    setAgreementFilter(e.target.value as "all" | "agree" | "disagree")
+                  }
                   className="w-full rounded-md border border-sidebar-border bg-background px-2 py-1.5 text-sm text-foreground"
                 >
                   <option value="all">All</option>
@@ -284,16 +310,18 @@ function WorkbenchPreview() {
         </div>
       </aside>
 
-      <main className="flex-1 p-4 sm:p-6 lg:p-8">
+      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
         <div className="mx-auto max-w-6xl space-y-6">
           {activeTab === "cases" && (
             <>
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
-                  <h2 className="text-2xl font-bold tracking-tight text-foreground">ODIR-5K Fundus Case List</h2>
+                  <h2 className="text-2xl font-bold tracking-tight text-foreground">
+                    ODIR-5K Fundus Case List
+                  </h2>
                   <p className="text-sm text-muted-foreground">
-                    Interactive preview of your downloadable Streamlit workbench · AI grades stay blinded until you
-                    submit your own grade.
+                    Interactive preview of your downloadable Streamlit workbench · AI grades stay
+                    blinded until you submit your own grade.
                   </p>
                 </div>
                 <button
@@ -309,15 +337,23 @@ function WorkbenchPreview() {
               <div className="grid grid-cols-3 gap-3">
                 <div className="rounded-xl border border-border bg-card p-4">
                   <p className="text-xs text-muted-foreground">Matching filters</p>
-                  <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{filteredCases.length}</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">
+                    {filteredCases.length}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-border bg-card p-4">
-                  <p className="text-xs text-muted-foreground">Graded by {clinicianName || "you"}</p>
-                  <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{gradedCount}</p>
+                  <p className="text-xs text-muted-foreground">
+                    Graded by {clinicianName || "you"}
+                  </p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">
+                    {gradedCount}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-border bg-card p-4">
                   <p className="text-xs text-muted-foreground">Sample dataset total</p>
-                  <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">{SAMPLE_CASES.length}</p>
+                  <p className="mt-1 font-mono text-2xl font-semibold tabular-nums">
+                    {SAMPLE_CASES.length}
+                  </p>
                 </div>
               </div>
 
@@ -345,7 +381,9 @@ function WorkbenchPreview() {
                       return (
                         <tr key={c.imageId} className="hover:bg-secondary/35">
                           <td className="px-4 py-3 font-mono font-medium">{c.imageId}</td>
-                          <td className="px-4 py-3 font-mono text-muted-foreground">{c.patientId}</td>
+                          <td className="px-4 py-3 font-mono text-muted-foreground">
+                            {c.patientId}
+                          </td>
                           <td className="px-4 py-3 capitalize">{c.eye}</td>
                           <td className="px-4 py-3 font-mono">{c.age}</td>
                           <td className="px-4 py-3">
@@ -359,7 +397,9 @@ function WorkbenchPreview() {
                               {clin ? "Graded" : "Not graded"}
                             </span>
                           </td>
-                          <td className="px-4 py-3">{clin ? <GradeChip grade={clin.grade} /> : "—"}</td>
+                          <td className="px-4 py-3">
+                            {clin ? <GradeChip grade={clin.grade} /> : "—"}
+                          </td>
                           <td className="px-4 py-3">
                             {clin && ai ? (
                               <GradeChip grade={ai.grade} />

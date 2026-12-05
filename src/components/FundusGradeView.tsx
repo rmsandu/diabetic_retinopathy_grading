@@ -1,5 +1,15 @@
-import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, EyeOff, RotateCcw, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  EyeOff,
+  Maximize,
+  RotateCcw,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Button } from "@/components/ui/button";
 import { AgreementBadge, GradeChip } from "@/components/GradeChip";
 import {
   DR_GRADES,
@@ -30,10 +40,15 @@ export function FundusGradeView({
   onSelectId,
   onSaveGrade,
 }: FundusGradeViewProps) {
-  const currentIdx = Math.max(0, cases.findIndex((c) => c.imageId === selectedId));
+  const currentIdx = Math.max(
+    0,
+    cases.findIndex((c) => c.imageId === selectedId),
+  );
   const activeCase = cases[currentIdx] ?? cases[0];
   const existing = activeCase ? gradesByImage[activeCase.imageId] : undefined;
 
+  const [fullscreen, setFullscreen] = useState(false);
+  const fullscreenTrigger = useRef<HTMLButtonElement>(null);
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
@@ -58,7 +73,9 @@ export function FundusGradeView({
   if (!activeCase) return null;
 
   const revealedAi = getAiScoreIfUnblinded(activeCase.imageId, existing);
-  const ungradedNext = cases.find((c) => c.imageId !== activeCase.imageId && !gradesByImage[c.imageId]);
+  const ungradedNext = cases.find(
+    (c) => c.imageId !== activeCase.imageId && !gradesByImage[c.imageId],
+  );
 
   const resetView = () => {
     setZoom(1);
@@ -93,26 +110,115 @@ export function FundusGradeView({
 
   const filterCss = `${greenChannel ? "url(#red-free-green) " : ""}brightness(${brightness}) contrast(${contrast})`;
 
+  const viewerControls = (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
+        <label className="space-y-1 text-xs text-muted-foreground">
+          <span className="flex justify-between">
+            Zoom <strong className="font-mono text-foreground">{zoom.toFixed(1)}×</strong>
+          </span>
+          <input
+            type="range"
+            min={1}
+            max={3}
+            step={0.1}
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+            className="w-full accent-primary"
+          />
+        </label>
+        <label className="space-y-1 text-xs text-muted-foreground">
+          <span className="flex justify-between">
+            Brightness{" "}
+            <strong className="font-mono text-foreground">{brightness.toFixed(2)}</strong>
+          </span>
+          <input
+            type="range"
+            min={0.5}
+            max={2}
+            step={0.05}
+            value={brightness}
+            onChange={(e) => setBrightness(Number(e.target.value))}
+            className="w-full accent-primary"
+          />
+        </label>
+        <label className="space-y-1 text-xs text-muted-foreground">
+          <span className="flex justify-between">
+            Contrast <strong className="font-mono text-foreground">{contrast.toFixed(2)}</strong>
+          </span>
+          <input
+            type="range"
+            min={0.5}
+            max={2}
+            step={0.05}
+            value={contrast}
+            onChange={(e) => setContrast(Number(e.target.value))}
+            className="w-full accent-primary"
+          />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-secondary/50 px-2.5 py-1.5 text-xs text-foreground">
+          <span>Green channel</span>
+          <input
+            type="checkbox"
+            checked={greenChannel}
+            onChange={(e) => setGreenChannel(e.target.checked)}
+            className="h-4 w-4 accent-primary"
+          />
+        </label>
+      </div>
+
+      {zoom > 1.05 && (
+        <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card px-3 py-2">
+          <label className="space-y-1 text-xs text-muted-foreground">
+            <span className="flex justify-between">
+              Pan X <strong className="font-mono text-foreground">{panX}%</strong>
+            </span>
+            <input
+              type="range"
+              min={-35}
+              max={35}
+              step={1}
+              value={panX}
+              onChange={(e) => setPanX(Number(e.target.value))}
+              className="w-full accent-primary"
+            />
+          </label>
+          <label className="space-y-1 text-xs text-muted-foreground">
+            <span className="flex justify-between">
+              Pan Y <strong className="font-mono text-foreground">{panY}%</strong>
+            </span>
+            <input
+              type="range"
+              min={-35}
+              max={35}
+              step={1}
+              value={panY}
+              onChange={(e) => setPanY(Number(e.target.value))}
+              className="w-full accent-primary"
+            />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-4">
-      <svg className="hidden" aria-hidden="true">
+      <svg className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
         <defs>
           <filter id="red-free-green">
-            <feColorMatrix
-              type="matrix"
-              values="0 1 0 0 0  0 1 0 0 0  0 1 0 0 0  0 0 0 1 0"
-            />
+            <feColorMatrix type="matrix" values="0 1 0 0 0  0 1 0 0 0  0 1 0 0 0  0 0 0 1 0" />
           </filter>
         </defs>
       </svg>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="grid min-w-0 grid-cols-3 items-center gap-2 sm:flex sm:flex-wrap">
           <select
             aria-label="Active case"
             value={activeCase.imageId}
             onChange={(e) => onSelectId(e.target.value)}
-            className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+            className="col-span-3 min-w-0 max-w-full rounded-md border border-border bg-card px-3 py-1.5 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           >
             {cases.map((c) => (
               <option key={c.imageId} value={c.imageId}>
@@ -120,7 +226,7 @@ export function FundusGradeView({
               </option>
             ))}
           </select>
-          <span className="rounded-md border border-border bg-secondary px-2.5 py-1 font-mono text-xs text-secondary-foreground">
+          <span className="truncate rounded-md border border-border bg-secondary px-2.5 py-1 font-mono text-xs text-secondary-foreground">
             Patient: {activeCase.patientId}
           </span>
           <span className="rounded-md border border-border bg-secondary px-2.5 py-1 text-xs capitalize text-secondary-foreground">
@@ -131,7 +237,7 @@ export function FundusGradeView({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-2 sm:flex">
           <button
             type="button"
             disabled={currentIdx === 0}
@@ -165,105 +271,105 @@ export function FundusGradeView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <section className="space-y-3 lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">Fundus Viewer</h2>
-            <button
-              type="button"
-              onClick={resetView}
-              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <RotateCcw className="h-3.5 w-3.5" /> Reset view
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
-            <label className="space-y-1 text-xs text-muted-foreground">
-              <span className="flex justify-between">
-                Zoom <strong className="font-mono text-foreground">{zoom.toFixed(1)}×</strong>
-              </span>
-              <input
-                type="range"
-                min={1}
-                max={3}
-                step={0.1}
-                value={zoom}
-                onChange={(e) => setZoom(Number(e.target.value))}
-                className="w-full accent-primary"
+      <DialogPrimitive.Root open={fullscreen} onOpenChange={setFullscreen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-canvas" />
+          <DialogPrimitive.Content
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              fullscreenTrigger.current?.focus();
+            }}
+            aria-describedby={undefined}
+            className="fixed inset-0 z-50 flex h-dvh min-w-0 flex-col overflow-hidden bg-canvas text-foreground outline-none"
+          >
+            <header className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-background py-2 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]">
+              <div className="min-w-0">
+                <DialogPrimitive.Title className="truncate text-sm font-semibold">
+                  {activeCase.imageId} · {activeCase.eye} eye
+                </DialogPrimitive.Title>
+                <p className="truncate text-xs text-muted-foreground">
+                  Patient {activeCase.patientId} · Age {activeCase.age}
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-11 w-11"
+                  onClick={resetView}
+                  aria-label="Reset view"
+                  title="Reset view"
+                >
+                  <RotateCcw />
+                </Button>
+                <DialogPrimitive.Close asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="h-11 w-11"
+                    aria-label="Exit full screen"
+                    title="Exit full screen"
+                  >
+                    <X />
+                  </Button>
+                </DialogPrimitive.Close>
+              </div>
+            </header>
+            <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden">
+              <img
+                src={activeCase.imageUrl}
+                alt={`Full-screen fundus photograph ${activeCase.imageId} (${activeCase.eye} eye)`}
+                draggable={false}
+                style={{
+                  filter: filterCss,
+                  transform: `scale(${zoom}) translate(${-panX}%, ${-panY}%)`,
+                }}
+                className="h-full w-full object-contain transition-transform duration-150 motion-reduce:transition-none"
               />
-            </label>
-            <label className="space-y-1 text-xs text-muted-foreground">
-              <span className="flex justify-between">
-                Brightness <strong className="font-mono text-foreground">{brightness.toFixed(2)}</strong>
-              </span>
-              <input
-                type="range"
-                min={0.5}
-                max={2}
-                step={0.05}
-                value={brightness}
-                onChange={(e) => setBrightness(Number(e.target.value))}
-                className="w-full accent-primary"
-              />
-            </label>
-            <label className="space-y-1 text-xs text-muted-foreground">
-              <span className="flex justify-between">
-                Contrast <strong className="font-mono text-foreground">{contrast.toFixed(2)}</strong>
-              </span>
-              <input
-                type="range"
-                min={0.5}
-                max={2}
-                step={0.05}
-                value={contrast}
-                onChange={(e) => setContrast(Number(e.target.value))}
-                className="w-full accent-primary"
-              />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-secondary/50 px-2.5 py-1.5 text-xs text-foreground">
-              <span>Green channel</span>
-              <input
-                type="checkbox"
-                checked={greenChannel}
-                onChange={(e) => setGreenChannel(e.target.checked)}
-                className="h-4 w-4 accent-primary"
-              />
-            </label>
-          </div>
-
-          {zoom > 1.05 && (
-            <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card px-3 py-2">
-              <label className="space-y-1 text-xs text-muted-foreground">
-                <span className="flex justify-between">
-                  Pan X <strong className="font-mono text-foreground">{panX}%</strong>
-                </span>
-                <input
-                  type="range"
-                  min={-35}
-                  max={35}
-                  step={1}
-                  value={panX}
-                  onChange={(e) => setPanX(Number(e.target.value))}
-                  className="w-full accent-primary"
-                />
-              </label>
-              <label className="space-y-1 text-xs text-muted-foreground">
-                <span className="flex justify-between">
-                  Pan Y <strong className="font-mono text-foreground">{panY}%</strong>
-                </span>
-                <input
-                  type="range"
-                  min={-35}
-                  max={35}
-                  step={1}
-                  value={panY}
-                  onChange={(e) => setPanY(Number(e.target.value))}
-                  className="w-full accent-primary"
-                />
-              </label>
             </div>
-          )}
+            <div className="max-h-[40dvh] shrink-0 overflow-y-auto border-t border-border bg-background px-[max(0.75rem,env(safe-area-inset-left))] py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <div className="mx-auto max-w-5xl">{viewerControls}</div>
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="min-w-0 space-y-3 lg:col-span-7">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:justify-between">
+            <h2 className="min-w-0 truncate text-base font-semibold text-foreground">
+              Fundus Viewer
+            </h2>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-11 w-11"
+                onClick={resetView}
+                aria-label="Reset view"
+                title="Reset view"
+              >
+                <RotateCcw />
+              </Button>
+              <Button
+                ref={fullscreenTrigger}
+                type="button"
+                variant="outline"
+                className="h-11 px-3"
+                onClick={() => setFullscreen(true)}
+                aria-label="View image full screen"
+                title="View image full screen"
+              >
+                <Maximize />
+                <span className="hidden sm:inline">Full screen</span>
+              </Button>
+            </div>
+          </div>
+
+          {viewerControls}
 
           <div className="flex aspect-square max-h-[560px] w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-canvas">
             <img
@@ -273,7 +379,7 @@ export function FundusGradeView({
                 filter: filterCss,
                 transform: `scale(${zoom}) translate(${-panX}%, ${-panY}%)`,
               }}
-              className="h-full w-full object-contain transition-transform duration-150"
+              className="h-full w-full object-contain transition-transform duration-150 motion-reduce:transition-none"
             />
           </div>
         </section>
@@ -296,8 +402,9 @@ export function FundusGradeView({
                 <GradeChip grade={revealedAi.grade} />
               </div>
               <p className="font-mono text-xs text-muted-foreground">
-                Confidence: {(revealedAi.confidence * 100).toFixed(1)}% · Model: {revealedAi.modelVersion} · AI
-                Referable: {isReferable(revealedAi.grade) ? "Yes" : "No"}
+                Confidence: {(revealedAi.confidence * 100).toFixed(1)}% · Model:{" "}
+                {revealedAi.modelVersion} · AI Referable:{" "}
+                {isReferable(revealedAi.grade) ? "Yes" : "No"}
               </p>
               <p className="text-[11px] text-muted-foreground">
                 Research comparison aid only — not a validated clinical diagnostic device.
@@ -309,7 +416,8 @@ export function FundusGradeView({
               <div>
                 <p className="font-medium text-foreground">AI Score: Blinded</p>
                 <p className="text-xs">
-                  Your model&apos;s DR grade stays hidden until you submit your own grade for this image.
+                  Your model&apos;s DR grade stays hidden until you submit your own grade for this
+                  image.
                 </p>
               </div>
             </div>
