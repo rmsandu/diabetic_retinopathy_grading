@@ -61,19 +61,25 @@ cohorts = {
     "idrid": load_idrid_records(Path("data/idrid")),
 }
 cache = OUT / "logits.npz"
-if cache.exists():
-    data = dict(np.load(cache))
-else:
-    data = {}
+# Logits are cached per run name together with the model dir; only missing or changed runs are
+# recomputed, so a new run can be added to an existing comparison.
+data = dict(np.load(cache)) if cache.exists() else {}
+missing = [
+    r for r in RUNS if data.get(f"dir_{r}", np.array("")).item() != str(Path(RUNS[r]).resolve())
+]
+if missing:
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    for run, d in RUNS.items():
-        proc = AutoImageProcessor.from_pretrained(d)
-        model = AutoModelForImageClassification.from_pretrained(d).to(device).eval()
+    for run in missing:
+        proc = AutoImageProcessor.from_pretrained(RUNS[run])
+        model = AutoModelForImageClassification.from_pretrained(RUNS[run]).to(device).eval()
         for name, recs in cohorts.items():
-            loader = DataLoader(PathLabelDataset(recs, proc), batch_size=128, num_workers=8)
+            loader = DataLoader(PathLabelDataset(recs, proc), batch_size=64, num_workers=8)
             logits, labels, _ = collect_logits(model, loader, device, f"{run} {name}")
             data[f"{run}_{name}"] = logits
+            if f"labels_{name}" in data and not np.array_equal(data[f"labels_{name}"], labels):
+                raise SystemExit(f"Cached labels for {name} do not match; delete {cache}")
             data[f"labels_{name}"] = labels
+        data[f"dir_{run}"] = np.array(str(Path(RUNS[run]).resolve()))
     np.savez(cache, **data)
 
 report: dict = {}
