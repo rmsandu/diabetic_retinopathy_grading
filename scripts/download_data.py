@@ -56,10 +56,14 @@ def load_idrid_records(idrid_root: Path) -> list[dict]:
     if not idrid_root.exists():
         return []
 
-    image_index: dict[str, Path] = {}
+    image_index: dict[tuple[str, str], Path] = {}
+    fallback_index: dict[str, Path] = {}
     for path in idrid_root.rglob("*"):
         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS and not path.name.startswith("._"):
-            image_index[path.stem.lower()] = path
+            parent_lower = str(path.parent).lower()
+            img_split = "test" if "test" in parent_lower else "train"
+            image_index[(img_split, path.stem.lower())] = path
+            fallback_index[path.stem.lower()] = path
 
     csv_files = sorted(
         p
@@ -77,18 +81,21 @@ def load_idrid_records(idrid_root: Path) -> list[dict]:
             reader = csv.DictReader(f)
             for row in reader:
                 norm_row = {k.strip().lower(): (v.strip() if v is not None else "") for k, v in row.items() if k}
-                image_id = norm_row.get("image name") or norm_row.get("image_id") or norm_row.get("id")
+                raw_id = norm_row.get("image name") or norm_row.get("image_id") or norm_row.get("id")
                 dr_raw = norm_row.get("retinopathy grade") or norm_row.get("dr_grade") or norm_row.get("grade")
                 dme_raw = norm_row.get("risk of macular edema") or norm_row.get("dme_grade")
-                if not image_id or dr_raw in (None, ""):
+                if not raw_id or dr_raw in (None, ""):
                     continue
-                img_path = image_index.get(image_id.lower())
-                if img_path is None or image_id in seen_ids:
+                img_path = image_index.get((split, raw_id.lower())) or fallback_index.get(raw_id.lower())
+                if img_path is None:
                     continue
-                seen_ids.add(image_id)
+                unique_id = f"{split}_{raw_id}"
+                if unique_id in seen_ids:
+                    continue
+                seen_ids.add(unique_id)
                 records.append(
                     {
-                        "image_id": image_id,
+                        "image_id": unique_id,
                         "file_path": str(img_path.resolve()),
                         "split": split,
                         "dr_grade": int(float(dr_raw)),
@@ -154,7 +161,7 @@ def summarize_eam(splits: dict[str, Path], verify_images: bool = False) -> None:
                     try:
                         with Image.open(img_path) as img:
                             img.verify()
-                    except Exception:
+                    except (OSError, ValueError):
                         corrupt += 1
                         print(f"[WARN] Corrupt image: {img_path}")
         total = sum(counts.values())

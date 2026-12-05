@@ -70,23 +70,34 @@ def test_discover_eam_splits_finds_nested_folders(tmp_path: Path) -> None:
 
 
 def test_load_idrid_records_parses_csv_and_images(tmp_path: Path) -> None:
-    img_dir = tmp_path / "B. Disease Grading" / "1. Original Images" / "a. Training Set"
+    train_dir = tmp_path / "B. Disease Grading" / "1. Original Images" / "a. Training Set"
+    test_dir = tmp_path / "B. Disease Grading" / "1. Original Images" / "b. Testing Set"
     lbl_dir = tmp_path / "B. Disease Grading" / "2. Groundtruths"
-    img_dir.mkdir(parents=True)
+    train_dir.mkdir(parents=True)
+    test_dir.mkdir(parents=True)
     lbl_dir.mkdir(parents=True)
 
-    Image.new("RGB", (32, 32), color=(200, 100, 50)).save(img_dir / "IDRiD_001.jpg")
-    Image.new("RGB", (32, 32), color=(180, 90, 40)).save(img_dir / "IDRiD_002.jpg")
+    Image.new("RGB", (32, 32), color=(200, 100, 50)).save(train_dir / "IDRiD_001.jpg")
+    Image.new("RGB", (32, 32), color=(180, 90, 40)).save(train_dir / "IDRiD_002.jpg")
+    Image.new("RGB", (32, 32), color=(160, 80, 30)).save(test_dir / "IDRiD_001.jpg")
 
-    csv_path = lbl_dir / "a. IDRiD_Disease Grading_Training Labels.csv"
-    with csv_path.open("w", encoding="utf-8", newline="") as f:
+    train_csv = lbl_dir / "a. IDRiD_Disease Grading_Training Labels.csv"
+    with train_csv.open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["Image name", "Retinopathy grade", "Risk of macular edema"])
         writer.writerow(["IDRiD_001", "2", "1"])
         writer.writerow(["IDRiD_002", "0", "0"])
 
+    test_csv = lbl_dir / "b. IDRiD_Disease Grading_Testing Labels.csv"
+    with test_csv.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["Image name", "Retinopathy grade", "Risk of macular edema"])
+        writer.writerow(["IDRiD_001", "4", "2"])
+
     records = load_idrid_records(tmp_path)
-    assert len(records) == 2
-    assert records[0]["image_id"] == "IDRiD_001"
-    assert records[0]["dr_grade"] == 2
-    assert records[0]["dme_grade"] == 1
+    assert len(records) == 3
+    by_id = {r["image_id"]: r for r in records}
+    assert by_id["train_IDRiD_001"]["dr_grade"] == 2
+    assert by_id["train_IDRiD_001"]["dme_grade"] == 1
+    assert by_id["test_IDRiD_001"]["dr_grade"] == 4
+    assert by_id["test_IDRiD_001"]["split"] == "test"
