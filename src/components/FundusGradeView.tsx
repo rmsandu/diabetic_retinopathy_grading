@@ -1,0 +1,417 @@
+import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, EyeOff, RotateCcw, ShieldCheck } from "lucide-react";
+import { AgreementBadge, GradeChip } from "@/components/GradeChip";
+import {
+  DR_GRADES,
+  DR_LABELS,
+  LESION_OPTIONS,
+  getAiScoreIfUnblinded,
+  isReferable,
+  type ClinicianGradeRecord,
+  type DRGrade,
+  type FundusCase,
+  type ImageQuality,
+} from "@/lib/dr-data";
+
+interface FundusGradeViewProps {
+  cases: readonly FundusCase[];
+  selectedId: string;
+  clinicianName: string;
+  gradesByImage: Record<string, ClinicianGradeRecord>;
+  onSelectId: (id: string) => void;
+  onSaveGrade: (record: ClinicianGradeRecord) => void;
+}
+
+export function FundusGradeView({
+  cases,
+  selectedId,
+  clinicianName,
+  gradesByImage,
+  onSelectId,
+  onSaveGrade,
+}: FundusGradeViewProps) {
+  const currentIdx = Math.max(0, cases.findIndex((c) => c.imageId === selectedId));
+  const activeCase = cases[currentIdx] ?? cases[0];
+  const existing = activeCase ? gradesByImage[activeCase.imageId] : undefined;
+
+  const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
+  const [brightness, setBrightness] = useState(1);
+  const [contrast, setContrast] = useState(1);
+  const [greenChannel, setGreenChannel] = useState(false);
+
+  const [grade, setGrade] = useState<DRGrade>(existing?.grade ?? 0);
+  const [lesions, setLesions] = useState<string[]>(existing?.lesions ?? []);
+  const [imageQuality, setImageQuality] = useState<ImageQuality>(existing?.imageQuality ?? "good");
+  const [referable, setReferable] = useState<boolean>(existing?.referable ?? false);
+  const [comment, setComment] = useState<string>(existing?.comment ?? "");
+
+  useEffect(() => {
+    setGrade(existing?.grade ?? 0);
+    setLesions(existing?.lesions ?? []);
+    setImageQuality(existing?.imageQuality ?? "good");
+    setReferable(existing ? existing.referable : false);
+    setComment(existing?.comment ?? "");
+  }, [selectedId, existing]);
+
+  if (!activeCase) return null;
+
+  const revealedAi = getAiScoreIfUnblinded(activeCase.imageId, existing);
+  const ungradedNext = cases.find((c) => c.imageId !== activeCase.imageId && !gradesByImage[c.imageId]);
+
+  const resetView = () => {
+    setZoom(1);
+    setPanX(0);
+    setPanY(0);
+    setBrightness(1);
+    setContrast(1);
+    setGreenChannel(false);
+  };
+
+  const handleGradeChange = (nextGrade: DRGrade) => {
+    setGrade(nextGrade);
+    setReferable(isReferable(nextGrade));
+  };
+
+  const toggleLesion = (item: string) => {
+    setLesions((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]));
+  };
+
+  const handleSubmit = () => {
+    onSaveGrade({
+      imageId: activeCase.imageId,
+      clinicianName,
+      grade,
+      lesions,
+      imageQuality,
+      referable,
+      comment: comment.trim(),
+      gradedAt: new Date().toISOString(),
+    });
+  };
+
+  const filterCss = `${greenChannel ? "url(#red-free-green) " : ""}brightness(${brightness}) contrast(${contrast})`;
+
+  return (
+    <div className="space-y-4">
+      <svg className="hidden" aria-hidden="true">
+        <defs>
+          <filter id="red-free-green">
+            <feColorMatrix
+              type="matrix"
+              values="0 1 0 0 0  0 1 0 0 0  0 1 0 0 0  0 0 0 1 0"
+            />
+          </filter>
+        </defs>
+      </svg>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Active case"
+            value={activeCase.imageId}
+            onChange={(e) => onSelectId(e.target.value)}
+            className="rounded-md border border-border bg-card px-3 py-1.5 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            {cases.map((c) => (
+              <option key={c.imageId} value={c.imageId}>
+                {c.imageId} ({c.eye}, age {c.age})
+              </option>
+            ))}
+          </select>
+          <span className="rounded-md border border-border bg-secondary px-2.5 py-1 font-mono text-xs text-secondary-foreground">
+            Patient: {activeCase.patientId}
+          </span>
+          <span className="rounded-md border border-border bg-secondary px-2.5 py-1 text-xs capitalize text-secondary-foreground">
+            Eye: {activeCase.eye}
+          </span>
+          <span className="rounded-md border border-border bg-secondary px-2.5 py-1 font-mono text-xs text-secondary-foreground">
+            Age: {activeCase.age}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={currentIdx === 0}
+            onClick={() => {
+              const prev = cases[currentIdx - 1];
+              if (prev) onSelectId(prev.imageId);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-3 py-1.5 text-sm text-foreground hover:bg-secondary disabled:opacity-40"
+          >
+            <ChevronLeft className="h-4 w-4" /> Prev
+          </button>
+          <button
+            type="button"
+            disabled={currentIdx >= cases.length - 1}
+            onClick={() => {
+              const next = cases[currentIdx + 1];
+              if (next) onSelectId(next.imageId);
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-3 py-1.5 text-sm text-foreground hover:bg-secondary disabled:opacity-40"
+          >
+            Next <ChevronRight className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!ungradedNext}
+            onClick={() => ungradedNext && onSelectId(ungradedNext.imageId)}
+            className="rounded-md border border-primary/40 bg-primary/10 px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/20 disabled:opacity-40"
+          >
+            Next ungraded
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="space-y-3 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-foreground">Fundus Viewer</h2>
+            <button
+              type="button"
+              onClick={resetView}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Reset view
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
+            <label className="space-y-1 text-xs text-muted-foreground">
+              <span className="flex justify-between">
+                Zoom <strong className="font-mono text-foreground">{zoom.toFixed(1)}×</strong>
+              </span>
+              <input
+                type="range"
+                min={1}
+                max={3}
+                step={0.1}
+                value={zoom}
+                onChange={(e) => setZoom(Number(e.target.value))}
+                className="w-full accent-primary"
+              />
+            </label>
+            <label className="space-y-1 text-xs text-muted-foreground">
+              <span className="flex justify-between">
+                Brightness <strong className="font-mono text-foreground">{brightness.toFixed(2)}</strong>
+              </span>
+              <input
+                type="range"
+                min={0.5}
+                max={2}
+                step={0.05}
+                value={brightness}
+                onChange={(e) => setBrightness(Number(e.target.value))}
+                className="w-full accent-primary"
+              />
+            </label>
+            <label className="space-y-1 text-xs text-muted-foreground">
+              <span className="flex justify-between">
+                Contrast <strong className="font-mono text-foreground">{contrast.toFixed(2)}</strong>
+              </span>
+              <input
+                type="range"
+                min={0.5}
+                max={2}
+                step={0.05}
+                value={contrast}
+                onChange={(e) => setContrast(Number(e.target.value))}
+                className="w-full accent-primary"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-secondary/50 px-2.5 py-1.5 text-xs text-foreground">
+              <span>Green channel</span>
+              <input
+                type="checkbox"
+                checked={greenChannel}
+                onChange={(e) => setGreenChannel(e.target.checked)}
+                className="h-4 w-4 accent-primary"
+              />
+            </label>
+          </div>
+
+          {zoom > 1.05 && (
+            <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-card px-3 py-2">
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span className="flex justify-between">
+                  Pan X <strong className="font-mono text-foreground">{panX}%</strong>
+                </span>
+                <input
+                  type="range"
+                  min={-35}
+                  max={35}
+                  step={1}
+                  value={panX}
+                  onChange={(e) => setPanX(Number(e.target.value))}
+                  className="w-full accent-primary"
+                />
+              </label>
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span className="flex justify-between">
+                  Pan Y <strong className="font-mono text-foreground">{panY}%</strong>
+                </span>
+                <input
+                  type="range"
+                  min={-35}
+                  max={35}
+                  step={1}
+                  value={panY}
+                  onChange={(e) => setPanY(Number(e.target.value))}
+                  className="w-full accent-primary"
+                />
+              </label>
+            </div>
+          )}
+
+          <div className="flex aspect-square max-h-[560px] w-full items-center justify-center overflow-hidden rounded-xl border border-border bg-canvas">
+            <img
+              src={activeCase.imageUrl}
+              alt={`Fundus photograph ${activeCase.imageId} (${activeCase.eye} eye)`}
+              style={{
+                filter: filterCss,
+                transform: `scale(${zoom}) translate(${-panX}%, ${-panY}%)`,
+              }}
+              className="h-full w-full object-contain transition-transform duration-150"
+            />
+          </div>
+        </section>
+
+        <section className="space-y-4 lg:col-span-5">
+          {existing && revealedAi ? (
+            <div className="space-y-2.5 rounded-xl border border-primary/35 bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                  <ShieldCheck className="h-4 w-4 text-primary" /> AI Model Score Revealed
+                </span>
+                <AgreementBadge clinicianGrade={existing.grade} aiGrade={revealedAi.grade} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Your grade:</span>
+                <GradeChip grade={existing.grade} />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">AI grade:</span>
+                <GradeChip grade={revealedAi.grade} />
+              </div>
+              <p className="font-mono text-xs text-muted-foreground">
+                Confidence: {(revealedAi.confidence * 100).toFixed(1)}% · Model: {revealedAi.modelVersion} · AI
+                Referable: {isReferable(revealedAi.grade) ? "Yes" : "No"}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Research comparison aid only — not a validated clinical diagnostic device.
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-border bg-card/60 p-3.5 text-sm text-muted-foreground">
+              <EyeOff className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+              <div>
+                <p className="font-medium text-foreground">AI Score: Blinded</p>
+                <p className="text-xs">
+                  Your model&apos;s DR grade stays hidden until you submit your own grade for this image.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-4 rounded-xl border border-border bg-card p-4">
+            <h2 className="text-base font-semibold text-foreground">Clinical DR Grading</h2>
+
+            <fieldset className="space-y-1.5">
+              <legend className="mb-1 text-xs font-medium text-muted-foreground">
+                International DR Severity Scale
+              </legend>
+              {DR_GRADES.map((g) => (
+                <label
+                  key={g}
+                  className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-sm transition-colors ${
+                    grade === g
+                      ? "border-primary bg-primary/10 text-foreground"
+                      : "border-border bg-background/40 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <input
+                      type="radio"
+                      name="dr-grade"
+                      checked={grade === g}
+                      onChange={() => handleGradeChange(g)}
+                      className="accent-primary"
+                    />
+                    <span className="font-mono font-medium">{g}</span>
+                    <span>{DR_LABELS[g]}</span>
+                  </span>
+                  {g >= 2 && <span className="text-[11px] text-muted-foreground">Referable</span>}
+                </label>
+              ))}
+            </fieldset>
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">Observed lesions</p>
+              <div className="grid grid-cols-2 gap-1.5">
+                {LESION_OPTIONS.map((item) => (
+                  <label
+                    key={item}
+                    className="flex cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-background/40 px-2.5 py-1.5 text-xs text-foreground"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={lesions.includes(item)}
+                      onChange={() => toggleLesion(item)}
+                      className="accent-primary"
+                    />
+                    <span>{item}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs text-muted-foreground">
+                <span>Image quality</span>
+                <select
+                  value={imageQuality}
+                  onChange={(e) => setImageQuality(e.target.value as ImageQuality)}
+                  className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
+                >
+                  <option value="good">Good</option>
+                  <option value="adequate">Adequate</option>
+                  <option value="ungradable">Ungradable</option>
+                </select>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 self-end rounded-md border border-border bg-background/50 px-3 py-2 text-xs text-foreground">
+                <input
+                  type="checkbox"
+                  checked={referable}
+                  onChange={(e) => setReferable(e.target.checked)}
+                  className="accent-primary"
+                />
+                <span>Referable DR (≥ 2)</span>
+              </label>
+            </div>
+
+            <label className="block space-y-1 text-xs text-muted-foreground">
+              <span>Clinical comment</span>
+              <textarea
+                rows={2}
+                value={comment}
+                onChange={(e) => setComment(e.target.value)}
+                placeholder="Optional notes on macula, vessels, or image artefacts..."
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/70"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={handleSubmit}
+              className="w-full rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
+            >
+              {existing ? "Update grade & comparison" : "Submit grade & reveal AI score"}
+            </button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

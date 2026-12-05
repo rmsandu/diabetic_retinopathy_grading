@@ -1,0 +1,230 @@
+export type DRGrade = 0 | 1 | 2 | 3 | 4;
+export type EyeSide = "left" | "right";
+export type ImageQuality = "good" | "adequate" | "ungradable";
+
+export interface FundusCase {
+  imageId: string;
+  patientId: string;
+  eye: EyeSide;
+  age: number;
+  imageUrl: string;
+}
+
+export interface ClinicianGradeRecord {
+  imageId: string;
+  clinicianName: string;
+  grade: DRGrade;
+  lesions: string[];
+  imageQuality: ImageQuality;
+  referable: boolean;
+  comment: string;
+  gradedAt: string;
+}
+
+export interface AiScoreRecord {
+  imageId: string;
+  grade: DRGrade;
+  confidence: number;
+  modelVersion: string;
+}
+
+export const DR_GRADES: readonly DRGrade[] = [0, 1, 2, 3, 4];
+
+export const DR_LABELS: Record<DRGrade, string> = {
+  0: "No DR",
+  1: "Mild NPDR",
+  2: "Moderate NPDR",
+  3: "Severe NPDR",
+  4: "Proliferative DR",
+};
+
+export const DR_SHORT_LABELS: Record<DRGrade, string> = {
+  0: "0 · No DR",
+  1: "1 · Mild",
+  2: "2 · Moderate",
+  3: "3 · Severe",
+  4: "4 · PDR",
+};
+
+export const LESION_OPTIONS: readonly string[] = [
+  "Microaneurysms",
+  "Haemorrhages",
+  "Hard exudates",
+  "Cotton wool spots",
+  "Venous beading",
+  "IRMA",
+  "Neovascularisation",
+];
+
+export const SAMPLE_CASES: readonly FundusCase[] = [
+  { imageId: "1001_left", patientId: "1001", eye: "left", age: 54, imageUrl: "/sample-fundus/1001_left.png" },
+  { imageId: "1001_right", patientId: "1001", eye: "right", age: 54, imageUrl: "/sample-fundus/1001_right.png" },
+  { imageId: "1002_left", patientId: "1002", eye: "left", age: 67, imageUrl: "/sample-fundus/1002_left.png" },
+  { imageId: "1002_right", patientId: "1002", eye: "right", age: 67, imageUrl: "/sample-fundus/1002_right.png" },
+  { imageId: "1003_left", patientId: "1003", eye: "left", age: 49, imageUrl: "/sample-fundus/1003_left.png" },
+  { imageId: "1003_right", patientId: "1003", eye: "right", age: 49, imageUrl: "/sample-fundus/1003_right.png" },
+];
+
+// Blinded AI scores kept separate and only returned via getAiScoreIfUnblinded()
+const BLINDED_AI_SCORES: Record<string, AiScoreRecord> = {
+  "1001_left": { imageId: "1001_left", grade: 0, confidence: 0.91, modelVersion: "custom-dr-v1" },
+  "1001_right": { imageId: "1001_right", grade: 1, confidence: 0.84, modelVersion: "custom-dr-v1" },
+  "1002_left": { imageId: "1002_left", grade: 2, confidence: 0.88, modelVersion: "custom-dr-v1" },
+  "1002_right": { imageId: "1002_right", grade: 3, confidence: 0.82, modelVersion: "custom-dr-v1" },
+  "1003_left": { imageId: "1003_left", grade: 1, confidence: 0.79, modelVersion: "custom-dr-v1" },
+  "1003_right": { imageId: "1003_right", grade: 4, confidence: 0.93, modelVersion: "custom-dr-v1" },
+};
+
+export function isReferable(grade: DRGrade): boolean {
+  return grade >= 2;
+}
+
+export function getAiScoreIfUnblinded(
+  imageId: string,
+  clinicianGrade: ClinicianGradeRecord | undefined,
+): AiScoreRecord | null {
+  if (!clinicianGrade) return null;
+  return BLINDED_AI_SCORES[imageId] ?? null;
+}
+
+export interface AgreementSummary {
+  nPaired: number;
+  exactAgreement: number | null;
+  withinOneAgreement: number | null;
+  qwk: number | null;
+  referableAgreement: number | null;
+  referableSensitivity: number | null;
+  referableSpecificity: number | null;
+  tp: number;
+  tn: number;
+  fp: number;
+  fn: number;
+  confusionMatrix: number[][];
+}
+
+export function computeAgreementSummary(
+  pairs: ReadonlyArray<{ clinician: DRGrade; ai: DRGrade }>,
+): AgreementSummary {
+  const cm: number[][] = Array.from({ length: 5 }, () => [0, 0, 0, 0, 0]);
+  const n = pairs.length;
+  if (n === 0) {
+    return {
+      nPaired: 0,
+      exactAgreement: null,
+      withinOneAgreement: null,
+      qwk: null,
+      referableAgreement: null,
+      referableSensitivity: null,
+      referableSpecificity: null,
+      tp: 0,
+      tn: 0,
+      fp: 0,
+      fn: 0,
+      confusionMatrix: cm,
+    };
+  }
+
+  let exact = 0;
+  let withinOne = 0;
+  let tp = 0;
+  let tn = 0;
+  let fp = 0;
+  let fn = 0;
+  const rowSum = [0, 0, 0, 0, 0];
+  const colSum = [0, 0, 0, 0, 0];
+
+  for (const { clinician, ai } of pairs) {
+    const row = cm[clinician];
+    if (row) {
+      row[ai] = (row[ai] ?? 0) + 1;
+    }
+    rowSum[clinician] = (rowSum[clinician] ?? 0) + 1;
+    colSum[ai] = (colSum[ai] ?? 0) + 1;
+    if (clinician === ai) exact += 1;
+    if (Math.abs(clinician - ai) <= 1) withinOne += 1;
+    const cRef = isReferable(clinician);
+    const aRef = isReferable(ai);
+    if (cRef && aRef) tp += 1;
+    else if (!cRef && !aRef) tn += 1;
+    else if (!cRef && aRef) fp += 1;
+    else fn += 1;
+  }
+
+  let observedWeighted = 0;
+  let expectedWeighted = 0;
+  for (let i = 0; i < 5; i += 1) {
+    for (let j = 0; j < 5; j += 1) {
+      const w = ((i - j) * (i - j)) / 16;
+      const obs = (cm[i]?.[j] ?? 0) / n;
+      const exp = ((rowSum[i] ?? 0) / n) * ((colSum[j] ?? 0) / n);
+      observedWeighted += w * obs;
+      expectedWeighted += w * exp;
+    }
+  }
+
+  const qwk =
+    expectedWeighted === 0 ? (observedWeighted === 0 ? 1 : null) : 1 - observedWeighted / expectedWeighted;
+
+  return {
+    nPaired: n,
+    exactAgreement: exact / n,
+    withinOneAgreement: withinOne / n,
+    qwk,
+    referableAgreement: (tp + tn) / n,
+    referableSensitivity: tp + fn > 0 ? tp / (tp + fn) : null,
+    referableSpecificity: tn + fp > 0 ? tn / (tn + fp) : null,
+    tp,
+    tn,
+    fp,
+    fn,
+    confusionMatrix: cm,
+  };
+}
+
+export function buildGradesCsv(
+  cases: readonly FundusCase[],
+  gradesByImage: Record<string, ClinicianGradeRecord>,
+): string {
+  const header = [
+    "clinician_name",
+    "image_id",
+    "patient_id",
+    "eye",
+    "age",
+    "clinician_grade",
+    "referable",
+    "image_quality",
+    "lesions",
+    "ai_grade",
+    "ai_confidence",
+    "comment",
+    "graded_at",
+  ];
+  const escape = (v: string | number | boolean) => `"${String(v).replaceAll('"', '""')}"`;
+  const rows = [header.join(",")];
+  for (const c of cases) {
+    const g = gradesByImage[c.imageId];
+    if (!g) continue;
+    const ai = getAiScoreIfUnblinded(c.imageId, g);
+    rows.push(
+      [
+        g.clinicianName,
+        c.imageId,
+        c.patientId,
+        c.eye,
+        c.age,
+        g.grade,
+        g.referable,
+        g.imageQuality,
+        g.lesions.join("; "),
+        ai ? ai.grade : "",
+        ai ? ai.confidence.toFixed(3) : "",
+        g.comment,
+        g.gradedAt,
+      ]
+        .map(escape)
+        .join(","),
+    );
+  }
+  return rows.join("\n");
+}
