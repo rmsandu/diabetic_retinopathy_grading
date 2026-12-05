@@ -195,3 +195,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** Bootstrap CIs on the clean test split resample patient groups instead of images, so both eyes of a patient are not counted as independent evidence. Throughput checked before launch (6 vs 12 workers similar, ~7 it/s, ~3 min/epoch).
 - **Discarded:** Gamma sweep and balanced (64x) alpha for focal loss; WeightedRandomSampler; 100 epochs as in the paper (15 epochs with early stopping, documented as a deviation).
 - **Notes:** 1-epoch focal smoke run needed T=0.30 (underconfident, as expected from focal loss), so calibration matters more for run C.
+
+### Entry 020 — 2026-12-06T00:07:46+01:00
+- **Phase:** Phase 1 - GPU Track (Clean-Split Results)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `(results of clean-split runs A unweighted CE, B sqrt-weighted CE, C focal gamma=2 alpha=sqrt; evaluation on clean test and IDRiD)`
+- **Adopted:** All three completed 15 epochs (best epochs 13/13/12). Selected A by the pre-registered rule (best val QWK 0.797; B 0.792, C 0.783; C-A -0.015 [-0.028,-0.002] with paired patient-group bootstrap). Clean test (4,660 groups): QWK 0.785/0.783/0.782, balanced acc 0.538/0.570/0.571, kappa 0.631/0.601/0.599, referable sens 0.751/0.765/0.763, spec 0.972/0.966/0.965; B and C +3.3 balanced-accuracy points (Severe NPDR recall 0.32 -> 0.43/0.47) and -3 kappa points vs A, QWK unchanged. IDRiD: QWK 0.778/0.781/0.795; referable sens/spec A 0.910/0.907, B 0.929/0.777, C 0.768/0.985. Added scripts/compare_runs.py (paired group bootstrap, logits cached) and docs/results_summary.md section 9.
+- **Modified:** Reported the result against the leaky-split model: balanced accuracy 0.694 -> 0.54 on clean val (paper 69.6% inflated by shortcut/leakage); EAM test and IDRiD now agree (0.785 vs 0.778); IDRiD improved vs the leaky-split model (QWK 0.765 -> 0.778, referable sens 0.855 -> 0.910). Recorded B as the alternative if minority recall is the goal instead of overriding the selection rule after seeing test results.
+- **Discarded:** Picking a model on test or IDRiD numbers; focal loss as default (no gain over sqrt CE on EAM, worst calibration T=0.46, shifts IDRiD Moderate to Mild costing 14 points referable sensitivity).
+- **Notes:** One seed per configuration; A/B differences are within 1 QWK point.

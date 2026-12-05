@@ -1,4 +1,4 @@
-# SwinV2-tiny DR Grading — Results Summary (2026-12-05)
+# SwinV2-tiny DR Grading — Results Summary (2026-12-05, clean-split results added 2026-12-06)
 
 Summary of the first training/evaluation cycle on the `gpu-swin-training` branch: dataset audit, smoke test,
 two full training runs (unweighted vs `sqrt`-weighted cross-entropy), evaluation with bootstrap confidence
@@ -23,6 +23,13 @@ intervals, and a side-by-side comparison with the reference paper:
 6. The current EAM split leaks: 14,229 EyePACS patients have their two eyes in different splits, and 1,226
    source photographs appear in more than one split. A clean re-split is planned in
    [`clean_split_plan.md`](clean_split_plan.md).
+7. **On the clean split ([§9](#9-clean-split-v1-results-2026-12-06))** — one un-augmented image per photo,
+   patient-grouped, full 70,968-image training set — balanced accuracy is **0.54**, not 0.69: most of the gap to the
+   paper is the augmentation shortcut and leakage. EAM test (QWK 0.785) and IDRiD (0.778) now agree, and IDRiD
+   improves over the leaky-split model (QWK 0.765 → 0.778, referable sensitivity 0.855 → 0.910).
+8. Class-weighted CE and focal loss raise balanced accuracy by 3.3 points on test (Severe NPDR recall 0.32 →
+   0.43–0.47) but lower unweighted kappa by 3 points; QWK is unchanged. Selected by the pre-registered rule
+   (val QWK): **unweighted CE (run A)**.
 
 ---
 
@@ -269,24 +276,112 @@ Inference: 10.3 ms p50 / 12.8 ms p95 per image on the RTX 4090, 142 MB peak VRAM
 
 ## 7. Limitations of these results
 
-- 30k training subset, 15 epochs, one seed per configuration.
-- EAM val/test leak (patients, source photos) and carry the augmentation shortcut; only the originals-only and
-  IDRiD numbers are free of the shortcut, and only IDRiD is free of patient leakage.
-- Bootstrap CIs resample images, not patients.
+- §4–§6: 30k training subset, 15 epochs, one seed per configuration; EAM val/test leak (patients, source photos)
+  and carry the augmentation shortcut; only the originals-only and IDRiD numbers are free of the shortcut, and
+  only IDRiD is free of patient leakage; bootstrap CIs resample images.
+- §9 (clean split): one seed per configuration, 15 of the paper's 100 epochs (validation QWK was still rising
+  slowly at epoch 15 for A); duplicate detection is threshold-based (0.7), so a few re-shots of the same eye may
+  remain unlinked; APTOS photos of one patient cannot be grouped (no IDs); 284 linked duplicate pairs carry
+  different grades (label noise).
 - The paper's metric definitions are inferred from its text, not its code.
 
 ## 8. Next steps
 
-See [`clean_split_plan.md`](clean_split_plan.md): canonical un-augmented images, grouping by source photo and
-EyePACS patient, stratified 80/10/10, on-the-fly augmentation for all grades, then unweighted vs weighted/focal
-runs on the full clean training set, reporting balanced accuracy, unweighted kappa and QWK.
+- Done 2026-12-05/06: clean split v1 and the three loss options, see §9.
+- Open: longer training or a second seed for A and B (differences are ≤ 1 QWK point); per-class decision
+  thresholds tuned on val if minority-grade recall matters more than kappa; IDRiD calibration (ECE 0.17–0.26 after
+  EAM-fitted temperature scaling, a domain shift that a temperature cannot fix).
+
+## 9. Clean split v1 results (2026-12-06)
+
+### 9.1 Setup
+
+- Data: `data/splits/eam_clean_v1.csv.gz` (frozen; see [`clean_split_plan.md`](clean_split_plan.md)): one
+  un-augmented image per source photo, grouped by patient and by duplicate links, StratifiedGroupKFold 80/10/10.
+  Train 70,968 / val 8,871 / test 8,871 images; 4,667 val and 4,660 test patient groups; imbalance 63:1.
+- Training: full clean train split, on-the-fly `light` augmentation for every grade (flip, ±15° rotation, mild
+  colour jitter), 15 epochs, patience 5, effective batch 256, AdamW lr 4e-4, cosine with 10% warmup, bf16,
+  seed 42. Selection: best val QWK epoch.
+
+| Run | Loss | Best epoch | W&B (train / eval) |
+|---|---|---|---|
+| A | unweighted cross-entropy | 13 | `clean-A-ce` (9n4a8ygm) / `clean-A-ce-eval` (383sgbwy) |
+| B | CE, sqrt inverse-frequency weights [0.24, 0.96, 0.53, 1.92, 1.36] | 13 | `clean-B-ce-sqrt` / `clean-B-ce-sqrt-eval` (ksf66l9z) |
+| C | focal loss, γ = 2, α = sqrt weights | 12 | `clean-C-focal-sqrt` / `clean-C-focal-sqrt-eval` (9d5dx8rr) |
+
+Training was stable in all three runs: training CE ended at 0.28 / 0.37 / 0.57 and validation CE reached its
+minimum around epochs 9–12, rising only slightly afterwards; no memorisation as on the 30k leaky subset (train
+CE 0.01).
+
+### 9.2 Validation and test (95% CIs: 2,000 bootstrap resamples of patient groups)
+
+| Metric | A val | B val | C val | A test | B test | C test |
+|---|---|---|---|---|---|---|
+| QWK | **0.797** [0.778, 0.815] | 0.792 | 0.783 | **0.785** [0.766, 0.802] | 0.783 [0.764, 0.800] | 0.782 [0.764, 0.799] |
+| Balanced accuracy | 0.542 [0.516, 0.569] | 0.574 | **0.577** | 0.538 [0.510, 0.566] | 0.570 [0.542, 0.600] | **0.571** [0.544, 0.599] |
+| Cohen's kappa | **0.652** | 0.616 | 0.607 | **0.631** [0.610, 0.650] | 0.601 [0.581, 0.621] | 0.599 [0.579, 0.618] |
+| Macro F1 | 0.588 | **0.589** | 0.586 | 0.577 | **0.584** | 0.574 |
+| Macro AUROC | **0.903** | 0.899 | 0.892 | **0.898** | 0.892 | 0.890 |
+| Accuracy | **0.875** | 0.853 | 0.851 | **0.869** | 0.847 | 0.850 |
+| Referable sensitivity | — | — | — | 0.751 [0.729, 0.774] | **0.765** [0.743, 0.788] | 0.763 [0.740, 0.786] |
+| Referable specificity | — | — | — | **0.972** [0.968, 0.976] | 0.966 | 0.965 |
+| Referable AUROC | — | — | — | 0.945 | **0.946** | 0.941 |
+| ECE after scaling (T) | — | — | — | **0.016** (T = 1.24) | 0.038 (T = 0.99) | 0.060 (T = 0.46) |
+| Recall grade 0–4 (test) | | | | 0.97 / 0.10 / 0.68 / 0.32 / 0.62 | 0.94 / 0.19 / 0.67 / 0.43 / 0.63 | 0.95 / 0.15 / 0.64 / 0.47 / 0.65 |
+
+Paired differences (same resampled groups for every model; `scripts/compare_runs.py`):
+
+| Difference | QWK val | QWK test | Balanced acc. test | Kappa test | Referable sens. test |
+|---|---|---|---|---|---|
+| B − A | −0.005 [−0.016, +0.006] | −0.003 [−0.014, +0.008] | **+0.033** [+0.011, +0.054] | **−0.030** [−0.044, −0.016] | **+0.014** [+0.001, +0.028] |
+| C − A | **−0.015** [−0.028, −0.002] | −0.004 [−0.017, +0.009] | **+0.033** [+0.009, +0.056] | **−0.032** [−0.047, −0.018] | +0.012 [−0.004, +0.028] |
+| C − B | −0.010 [−0.021, +0.002] | −0.001 [−0.013, +0.011] | +0.000 [−0.020, +0.020] | −0.002 [−0.016, +0.011] | −0.002 [−0.016, +0.012] |
+
+Bold differences have CIs excluding 0.
+
+### 9.3 IDRiD external (n = 516, image-level bootstrap)
+
+| Metric | A | B | C |
+|---|---|---|---|
+| QWK | 0.778 [0.734, 0.815] | 0.781 [0.735, 0.820] | 0.795 [0.755, 0.830] |
+| Balanced accuracy | 0.518 [0.469, 0.571] | 0.548 [0.497, 0.599] | 0.537 [0.485, 0.592] |
+| Cohen's kappa | 0.469 | **0.522** | 0.424 |
+| Macro F1 | 0.503 | **0.558** | 0.494 |
+| Referable sensitivity | 0.910 [0.877, 0.939] | **0.929** [0.899, 0.956] | 0.768 [0.720, 0.813] |
+| Referable specificity | 0.907 [0.865, 0.946] | 0.777 [0.715, 0.834] | **0.985** [0.965, 1.000] |
+| Referable AUROC | **0.973** | 0.967 | 0.965 |
+| ECE after scaling | 0.221 | 0.173 | 0.259 |
+| Recall grade 0–4 | 0.76 / 0.48 / 0.82 / 0.20 / 0.32 | 0.70 / 0.24 / 0.83 / 0.42 / 0.55 | 0.70 / 0.64 / 0.44 / 0.55 / 0.35 |
+
+Paired (B − A): kappa +0.053 [+0.006, +0.101], macro F1 +0.056 [+0.011, +0.102]; (C − A): referable sensitivity
+−0.142 [−0.179, −0.104], because C moves IDRiD Moderate NPDR images to Mild (grade-2 recall 0.44 vs 0.82).
+
+### 9.4 Interpretation
+
+1. **The leaky split overstated the task.** Balanced accuracy drops from 0.694 (leaky val, the paper's 69.6%) to
+   0.54 on clean val with the same architecture, recipe and loss, and Mild NPDR recall from 0.52 (leaky test, all
+   files) to 0.10–0.19, close to the 0.14–0.17 the leaky model reached on un-augmented images (§5). The clean
+   estimate is consistent across cohorts: EAM test QWK 0.785 vs IDRiD 0.778 (leaky: 0.832 vs 0.765).
+2. **Training on the clean data generalises better.** Run A vs the leaky-split model on IDRiD: QWK 0.778 vs
+   0.765, referable sensitivity 0.910 vs 0.855 at specificity 0.907 vs 0.933, balanced accuracy 0.518 vs 0.492.
+3. **Loss choice is a trade-off, not a win.** At the true 63:1 imbalance, weighted CE and focal loss trade
+   grade-0 recall (0.97 → 0.94) for minority recall (Severe NPDR 0.32 → 0.43/0.47), +3.3 balanced-accuracy points
+   and −3 kappa points; QWK does not separate them. Focal loss adds nothing over sqrt-weighted CE on EAM, is the
+   least calibrated (T = 0.46) and shifts IDRiD Moderate→Mild, costing 14 points of referable sensitivity.
+4. **Selection.** By the pre-registered rule (best val QWK) run A is selected; it is also the best calibrated.
+   If the deployment goal is minority-grade recall (balanced accuracy, Severe NPDR), B is the better choice:
+   same QWK, +3.3 balanced accuracy, +1.4 referable sensitivity on EAM test, better IDRiD kappa/F1, at lower
+   IDRiD referable specificity (0.78).
+5. **Mild NPDR is the hard grade.** Recall 0.10–0.19 on EAM for every loss (0.24–0.64 on IDRiD): one-grade
+   confusions with No DR dominate, which QWK penalises little and unweighted kappa fully.
 
 ## Artefacts
 
 | Item | Location |
 |---|---|
-| Checkpoints | `models/swinv2_dr_ce` (selected), `models/swinv2_dr_ce_sqrt` |
+| Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce` (selected), `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt` |
 | Evaluation summary | `models/swinv2_dr_ce/eval_summary.json`, `calibration.json`, confusion/reliability PNGs |
-| Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log` |
+| Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log`; `models/clean_{A_ce,B_ce_sqrt,C_focal_sqrt}.log`, `models/clean_eval_*.log` |
+| Paired comparison | `models/clean_v1_comparison/paired.json` (`scripts/compare_runs.py`) |
 | W&B project `dr-grading-swinv2` | runs `ce-unweighted` (u1h21b9m), `ce-sqrt-weights` (ky6acpyp), `ce-unweighted-eval` (becfqzw1) |
-| Decision log | `docs/llm_prompts_log.md` entries 012–015 |
+| Decision log | `docs/llm_prompts_log.md` entries 012–020 |
