@@ -142,6 +142,13 @@ uv run python -m scripts.train_swin $COMMON --loss ce --class-weights sqrt \
 uv run python -m scripts.train_swin $COMMON --loss focal --focal-gamma 2 --class-weights sqrt \
   --output-dir models/clean_v1_C_focal_sqrt --wandb-run-name clean-C-focal-sqrt
 ```
+Higher resolution (run A at 512 px; same recipe, only the input size changes). SwinV2's relative position
+bias accepts any multiple of 32; the size is saved with the checkpoint's processor, so evaluation needs no flag.
+Batch 32 × 8 keeps the effective batch at 256 (peak 17.7 GB on the RTX 4090, ~11 min/epoch):
+```bash
+uv run python -m scripts.train_swin $COMMON --loss ce --class-weights none --image-size 512 \
+  --batch-size 32 --grad-accum 8 --output-dir models/clean_v1_A_ce_512 --wandb-run-name clean-A-ce-512
+```
 `val/loss` stays plain cross-entropy in all three; the optimised loss is `*/train_objective`.
 `val/balanced_acc` and `val/kappa` (unweighted) are logged for comparison with the paper.
 

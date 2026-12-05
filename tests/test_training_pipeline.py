@@ -248,3 +248,15 @@ def test_record_dataset_feeds_hf_transform_dataset(tmp_path: Path) -> None:
     pixels, label = ds[0]
     assert label == 3 and pixels.shape == (3, 8, 8)
     assert RecordDataset(records).targets == [3]
+
+
+def test_configure_image_size_sets_processor_and_validates() -> None:
+    from types import SimpleNamespace
+
+    from scripts.train_swin import configure_image_size
+
+    proc = SimpleNamespace(size={"height": 256, "width": 256})
+    assert configure_image_size(proc, 0) == 256 and proc.size["height"] == 256
+    assert configure_image_size(proc, 512) == 512 and proc.size == {"height": 512, "width": 512}
+    with pytest.raises(ValueError, match="multiple of 32"):
+        configure_image_size(proc, 500)

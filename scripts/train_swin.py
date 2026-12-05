@@ -71,6 +71,25 @@ def stratified_subsample_indices(targets: list[int], max_samples: int, seed: int
     return sorted(selected)
 
 
+PATCH_MERGE_STRIDE = 32  # SwinV2: 4x4 patches, then three 2x patch-merging stages
+
+
+def configure_image_size(processor: AutoImageProcessor, image_size: int) -> int:
+    """Set the processor's resize target; 0 keeps the backbone's own size. Returns the size used.
+
+    SwinV2 uses relative (log-spaced continuous) position bias, so the pretrained weights accept
+    other input sizes; the side must be a multiple of 32 so every stage has whole patches.
+    """
+    if image_size == 0:
+        return int(processor.size["height"])
+    if image_size % PATCH_MERGE_STRIDE:
+        raise ValueError(
+            f"--image-size must be a multiple of {PATCH_MERGE_STRIDE}, got {image_size}"
+        )
+    processor.size = {"height": image_size, "width": image_size}
+    return image_size
+
+
 class RecordDataset(Dataset):
     """(file path, grade) pairs from clean-split records, in the shape HFTransformDataset expects."""
 
@@ -305,6 +324,13 @@ def main() -> None:
     )
     parser.add_argument("--eam-root", type=Path, default=Path("data/eam/augmented_resized_V2"))
     parser.add_argument(
+        "--image-size",
+        type=int,
+        default=0,
+        help="Input side in pixels (multiple of 32); 0 = backbone default (256). Saved with the "
+        "checkpoint's processor, so evaluation uses the same size.",
+    )
+    parser.add_argument(
         "--max-train-samples",
         type=int,
         default=0,
@@ -343,6 +369,8 @@ def main() -> None:
     print(f"Device: {device} | AMP dtype: {amp_dtype} | Backbone: {args.backbone}")
 
     processor = AutoImageProcessor.from_pretrained(args.backbone)
+    image_size = configure_image_size(processor, args.image_size)
+    print(f"Input size: {image_size}x{image_size}")
     split_info: dict[str, str] = {}
     if args.split_manifest is not None:
         records = load_clean_split(args.split_manifest, args.id_registry, args.eam_root)
@@ -399,6 +427,7 @@ def main() -> None:
         id2label=id2label,
         label2id=label2id,
         ignore_mismatched_sizes=True,
+        image_size=image_size,
     ).to(device)
 
     cw = compute_class_weights(sampled_targets, args.class_weights)
@@ -437,6 +466,7 @@ def main() -> None:
             "amp_dtype": str(amp_dtype),
             "torch_version": torch.__version__,
             **split_info,
+            "input_size": image_size,
             "n_train": len(train_ds),
             "n_train_full": len(train_folder),
             "n_val": len(val_ds),
