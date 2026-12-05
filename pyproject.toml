@@ -1,0 +1,42 @@
+[project]
+name = "retina-dr-review"
+version = "0.1.0"
+description = "Retinal Image Review Tool prototype for Diabetic Retinopathy grading (MLE Case Study)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.3.0",
+    "torchvision>=0.18.0",
+    "transformers>=4.44.0",
+    "safetensors>=0.4.3",
+    "pillow>=10.3.0",
+    "numpy>=1.26.0",
+    "pandas>=2.2.0",
+    "scikit-learn>=1.5.0",
+    "scipy>=1.13.0",
+    "streamlit>=1.36.0",
+    "plotly>=5.22.0",
+    "matplotlib>=3.9.0",
+    "requests>=2.32.0",
+]
+
+[project.optional-dependencies]
+explain = [
+    "grad-cam>=1.5.2",
+    "opencv-python-headless>=4.10.0",
+]
+train = [
+    "accelerate>=0.33.0",
+    "tqdm>=4.66.0",
+    "kaggle>=1.6.14",
+]
+dev = [
+    "pytest>=8.2.0",
+    "ruff>=0.5.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
