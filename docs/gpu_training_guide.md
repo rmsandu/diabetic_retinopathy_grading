@@ -223,7 +223,19 @@ At the end it writes `paper_match_summary.json` and prints the best val balanced
 both selection rules (best epoch by balanced accuracy, and by standard accuracy) with the gap to
 69.61%. Within about 2 points = our pipeline matches the paper's. Both numbers are optimistic,
 because the epoch is chosen on the same validation set, as in the paper.
-For the full schedule drop `--stop-after-epochs 15` (~8 h, overnight).
+For the full schedule drop `--stop-after-epochs 15` (~8 h, overnight). This is the run that
+reproduces the paper exactly (all 100 epochs, nothing changed from `--recipe paper`):
+```bash
+uv run python -m scripts.train_swin --recipe paper \
+  --output-dir models/paper_recipe_e100 \
+  --wandb-run-name paper-recipe-e100 --wandb-tags paper-match
+# after an interruption: same command + --resume
+```
+The run prints `Recipe: paper (Isztl et al. 2026), no deviations.` at start-up. The paper's
+"resize, center crop" is the SwinV2 processor's resize to 256x256; EAM images are already square,
+so a center crop would remove nothing. A run stopped with `--stop-after-epochs` keeps its
+`resume_state.pt`, so it can be extended to the full schedule with `--resume --stop-after-epochs 0`
+(the selection metric must stay the same; it is checked on resume).
 
 Every epoch also logs `val/orig_balanced_acc` and `val/orig_qwk`: the same metrics on the 9,237
 original photos of the val folder only, so the shortcut gap is visible as a curve in W&B.
