@@ -42,6 +42,7 @@ LOCKED_ARGS = (
     "image_size",
     "max_train_samples",
     "seed",
+    "select_metric",
 )
 
 
