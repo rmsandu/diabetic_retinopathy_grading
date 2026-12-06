@@ -229,3 +229,11 @@ python3 scripts/log_prompt.py \
 - **Adopted:** Committed 8908102 (resume) and 295dff3 (512 px results). Confirmed step 3 of the plan was run A (unweighted CE) for 30 epochs with early stopping off; moved it from 256 px to 512 px since 512 px is now selected. Plan in results_summary section 8 step 3 and GPU guide command: clean-A-ce-512 recipe + --epochs 30 --patience 0, output models/clean_v1_A_ce_512_e30, ~5.5 h, resumable. Pre-registered decision: paired patient-group bootstrap on clean val; 30 replaces 15 only if the val QWK gain CI excludes 0; test/IDRiD scored once either way; 100 epochs at 512 px (~18 h) out of scope.
 - **Modified:** Found and fixed a regression from the resume refactor: the early-stopping check moved out of the no-improvement branch, so --patience 0 would have stopped after the first epoch; --patience 0 now explicitly turns early stopping off (smoke-tested 2 epochs). Corrected the section 11 claim that B's balanced-accuracy edge is gone: true on test (-0.008 [-0.032,+0.013]) but not on val (-0.039 [-0.059,-0.017]).
 - **Discarded:** Weighted CE in the 30-epoch run (would confound loss with schedule); re-running the 15-epoch 512 px baseline to completion first (2.7 h; missing epochs at <7% of peak LR).
+
+### Entry 024 — 2026-12-06T14:59:12+01:00
+- **Phase:** Phase 1 - GPU Track (30 epochs at 512 px, launch)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `document the results above with the corrections. then start 30 epoch run 512 px training`
+- **Adopted:** results_summary: run-status table for all clean-split runs (epochs done, best epoch, val/test/IDRiD QWK, status), headline 9 qualified (B keeps a 3.9-point val balanced-accuracy edge; A 512 px matches it on test), section 9.4 selection marked superseded by section 11. Launched clean-A-ce-512-e30 (A recipe, 512 px, --epochs 30 --patience 0) detached with nohup/setsid, log models/clean_A_ce_512_e30.log.
+- **Modified:** Noted that val QWK differs between the training log (bf16 autocast, 0.821) and compare_runs (fp32, 0.819) for the 512 px epoch-11 checkpoint; the doc tables use the fp32 values.
+- **Discarded:** None.

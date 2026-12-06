@@ -34,7 +34,8 @@ intervals, and a side-by-side comparison with the reference paper:
    of 256 px improves every EAM test metric with paired CIs excluding 0: QWK 0.785 → 0.808, kappa +3.9 points,
    balanced accuracy +2.4, referable sensitivity 0.751 → 0.813. IDRiD QWK 0.778 → 0.815. The gain is in Moderate
    NPDR (recall 0.68 → 0.76), not in Mild NPDR (0.10 → 0.11). New selection by val QWK: **A at 512 px**
-   (a deviation from the paper's 256 px, reported next to the 256 px baseline).
+   (a deviation from the paper's 256 px, reported next to the 256 px baseline). It also beats B on test kappa
+   (+7 points) and matches B's test balanced accuracy, although B keeps a 3.9-point balanced-accuracy edge on val.
 
 ---
 
@@ -423,6 +424,7 @@ Paired (B − A): kappa +0.053 [+0.006, +0.101], macro F1 +0.056 [+0.011, +0.102
    and −3 kappa points; QWK does not separate them. Focal loss adds nothing over sqrt-weighted CE on EAM, is the
    least calibrated (T = 0.46) and shifts IDRiD Moderate→Mild, costing 14 points of referable sensitivity.
 4. **Selection.** By the pre-registered rule (best val QWK) run A is selected; it is also the best calibrated.
+   *(Superseded by A at 512 px, §11.)*
    If the deployment goal is minority-grade recall (balanced accuracy, Severe NPDR), B is the better choice:
    same QWK, +3.3 balanced accuracy, +1.4 referable sensitivity on EAM test, better IDRiD kappa/F1, at lower
    IDRiD referable specificity (0.78).
@@ -488,6 +490,20 @@ a QWK-optimised operating point and the kappa-kept offsets as the balanced opera
 post-hoc. Rules were selected on val; test and IDRiD were scored once.
 
 ## 11. Run A at 512 px (2026-12-06)
+
+**Run status (clean split v1, as of 2026-12-06).**
+
+| Run | Epochs done | Best epoch | Val QWK | Test QWK | IDRiD QWK | Status |
+|---|---|---|---|---|---|---|
+| A, CE, 256 px | 15 / 15 | 13 | 0.797 | 0.785 | 0.778 | finished, evaluated |
+| B, sqrt-weighted CE, 256 px | 15 / 15 | 13 | 0.792 | 0.783 | 0.781 | finished, evaluated |
+| C, focal + sqrt, 256 px | 15 / 15 | 12 | 0.783 | 0.782 | 0.795 | finished, evaluated |
+| **A, CE, 512 px** | 13 / 15 | 11 | **0.819** | **0.808** | **0.815** | interrupted in epoch 14, epoch 11 evaluated; **selected** |
+| A, CE, 512 px, 30 epochs | — | — | — | — | — | started 2026-12-06 (§8, step 3) |
+
+Val QWK as recomputed by `scripts/compare_runs.py` (fp32); the training log reports 0.821 for the 512 px
+epoch 11 (bf16 autocast during validation). The two earlier runs on the leaky split (`swinv2_dr_ce`,
+`swinv2_dr_ce_sqrt`) are not comparable and are left out.
 
 **Setup.** Run A's recipe with `--image-size 512` (batch 32 × grad-accum 8, so the effective batch stays 256;
 ~11 min/epoch, peak 17.7 GB on the RTX 4090). Resolution is the only change. W&B: `clean-A-ce-512` (zi4vcm59) /
