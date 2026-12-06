@@ -149,6 +149,12 @@ Batch 32 × 8 keeps the effective batch at 256 (peak 17.7 GB on the RTX 4090, ~1
 uv run python -m scripts.train_swin $COMMON --loss ce --class-weights none --image-size 512 \
   --batch-size 32 --grad-accum 8 --output-dir models/clean_v1_A_ce_512 --wandb-run-name clean-A-ce-512
 ```
+30 epochs at 512 px, early stopping off (results_summary §8, step 3; ~5.5 h). Later flags override `$COMMON`:
+```bash
+uv run python -m scripts.train_swin $COMMON --loss ce --class-weights none --image-size 512 \
+  --batch-size 32 --grad-accum 8 --epochs 30 --patience 0 --wandb-tags clean-v1 resolution epochs \
+  --output-dir models/clean_v1_A_ce_512_e30 --wandb-run-name clean-A-ce-512-e30
+```
 `val/loss` stays plain cross-entropy in all three; the optimised loss is `*/train_objective`.
 `val/balanced_acc` and `val/kappa` (unweighted) are logged for comparison with the paper.
 

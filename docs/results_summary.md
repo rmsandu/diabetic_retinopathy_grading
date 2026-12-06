@@ -316,9 +316,31 @@ The SwinV2 checkpoint accepts 384 and 512 px inputs (checked; ~2.5× slower per 
 `--image-size`; a deviation from the paper's 256 px setup, reported next to the 256 px baseline, not instead
 of it. Everything else stays as in run A, so resolution is the only change.
 
-**3. Is the model under-trained? (~1.5 h).** Run A for 30 epochs with early stopping off. If it does not beat
-15 epochs by more than the CI, 100 will not either, and that justifies the deviation from the paper.
-Only if 30 clearly helps, run 100.
+**3. Is the model under-trained? Run A at 512 px for 30 epochs (~5.5 h) — planned 2026-12-06.** Originally
+planned at 256 px (~1.5 h); moved to 512 px because 512 px is now the selected configuration (§11), so the
+question is whether *that* model is under-trained. Unweighted CE, as planned: changing the loss and the
+schedule together would make the result uninterpretable, and B's balanced-accuracy edge, while still present on
+val, is matched on test by A at 512 px (§11). Weighted CE at 512 px is a separate, later question.
+
+- **Recipe.** Identical to `clean-A-ce-512` except `--epochs 30 --patience 0` (early stopping off; the
+  cosine schedule and its 10% warmup stretch to 30 epochs, so the learning rate stays high twice as long and
+  anneals over epochs ~20–30). Seed 42, same clean split, `light` augmentation, effective batch 256.
+- **Baseline.** `clean-A-ce-512`, best epoch 11 of 13 completed (val QWK 0.821, val CE minimum 0.382 at epoch
+  11, training CE 0.30 at epoch 13). The baseline is short of its last two epochs (learning rate < 7% of peak),
+  which biases the comparison slightly in favour of 30 epochs.
+- **Pre-registered decision** (fixed before the run): compare best-val-QWK checkpoints on clean **val** with
+  the paired patient-group bootstrap (`scripts/compare_runs.py`).
+  - Val QWK gain with CI excluding 0 → 30 epochs replaces 15; evaluate once on test and IDRiD.
+  - Otherwise → 15 epochs stays, and the 30-epoch curve is the evidence that the paper's 100 epochs would not
+    help on this data. Test and IDRiD are still scored once, for the record, but do not change the selection.
+  - 100 epochs at 512 px (~18 h) is out of scope either way.
+- **What to watch** (W&B `clean-A-ce-512-e30`): training CE vs validation CE (overfitting starts when val CE
+  rises while training CE falls; at 256 px it began around epoch 9 of 15), val QWK and balanced accuracy over
+  the annealing phase, Mild/Severe NPDR recall.
+- **Operations.** Resumable (`--resume`, GPU guide §4): at most one epoch (~11 min) is lost if WSL stops. Pause
+  Windows updates for the night. Disk: +440 MB (checkpoint and resume state).
+- **Caveat.** One seed: a difference below ~0.01 QWK cannot be told apart from seed noise (a second seed is
+  still open, below).
 
 Also open: a second seed for A and B (their difference, ≤ 1 QWK point, is within single-run noise); IDRiD
 calibration (ECE 0.17–0.26 after EAM-fitted temperature scaling, a domain shift that a single temperature
@@ -498,7 +520,8 @@ GPU guide §4).
 
 Validation (same comparison): QWK 0.797 → 0.819 (+0.021 [+0.010, +0.034]), kappa +0.032 [+0.019, +0.046],
 balanced accuracy −0.007 [−0.025, +0.013]. Against B on test: QWK +0.026 [+0.013, +0.039], kappa +0.070
-[+0.053, +0.084], balanced accuracy −0.008 [−0.032, +0.013] (B's minority-recall advantage over A is gone).
+[+0.053, +0.084], balanced accuracy −0.008 [−0.032, +0.013]: on test, B's minority-recall advantage is gone,
+but on val B keeps it (balanced accuracy −0.039 [−0.059, −0.017] for A at 512 px).
 
 **IDRiD external** (n = 516): QWK 0.778 → **0.815** [0.780, 0.845] (+0.036 [+0.004, +0.074]); kappa 0.469 →
 0.492; balanced accuracy 0.518 → 0.543; referable sensitivity 0.910 → 0.898 at specificity 0.907 → **0.943**;
