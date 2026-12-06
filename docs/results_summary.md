@@ -36,6 +36,11 @@ intervals, and a side-by-side comparison with the reference paper:
    NPDR (recall 0.68 → 0.76), not in Mild NPDR (0.10 → 0.11). New selection by val QWK: **A at 512 px**
    (a deviation from the paper's 256 px, reported next to the 256 px baseline). It also beats B on test kappa
    (+7 points) and matches B's test balanced accuracy, although B keeps a 3.9-point balanced-accuracy edge on val.
+10. **Training longer does not help ([§12](#12-run-a-at-512-px-for-30-epochs-2026-12-06)).** 30 epochs at 512 px
+    reach the same val QWK as 15 (−0.002 [−0.014, +0.009]) while validation CE rises from epoch 13 on
+    (overfitting). It shifts the operating point towards minority recall (balanced accuracy +4 points on val) at
+    the cost of kappa and referable sensitivity, and is worse on IDRiD (QWK 0.815 → 0.780, referable sensitivity
+    0.898 → 0.789). By the pre-registered rule **15 epochs stays**; the paper's 100 epochs is not justified here.
 
 ---
 
@@ -317,7 +322,7 @@ The SwinV2 checkpoint accepts 384 and 512 px inputs (checked; ~2.5× slower per 
 `--image-size`; a deviation from the paper's 256 px setup, reported next to the 256 px baseline, not instead
 of it. Everything else stays as in run A, so resolution is the only change.
 
-**3. Is the model under-trained? Run A at 512 px for 30 epochs (~5.5 h) — planned 2026-12-06.** Originally
+**3. Is the model under-trained? Run A at 512 px for 30 epochs (~5.5 h) — done, §12: no.** Originally
 planned at 256 px (~1.5 h); moved to 512 px because 512 px is now the selected configuration (§11), so the
 question is whether *that* model is under-trained. Unweighted CE, as planned: changing the loss and the
 schedule together would make the result uninterpretable, and B's balanced-accuracy edge, while still present on
@@ -499,7 +504,7 @@ post-hoc. Rules were selected on val; test and IDRiD were scored once.
 | B, sqrt-weighted CE, 256 px | 15 / 15 | 13 | 0.792 | 0.783 | 0.781 | finished, evaluated |
 | C, focal + sqrt, 256 px | 15 / 15 | 12 | 0.783 | 0.782 | 0.795 | finished, evaluated |
 | **A, CE, 512 px** | 13 / 15 | 11 | **0.819** | **0.808** | **0.815** | interrupted in epoch 14, epoch 11 evaluated; **selected** |
-| A, CE, 512 px, 30 epochs | — | — | — | — | — | started 2026-12-06 (§8, step 3) |
+| A, CE, 512 px, 30 epochs | 30 / 30 | 24 | 0.817 | 0.812 | 0.780 | finished, evaluated; not selected (§12) |
 
 Val QWK as recomputed by `scripts/compare_runs.py` (fp32); the training log reports 0.821 for the 512 px
 epoch 11 (bf16 autocast during validation). The two earlier runs on the leaky split (`swinv2_dr_ce`,
@@ -558,14 +563,59 @@ referable AUROC 0.973 → 0.977; ECE after scaling 0.221 → 0.161. Recall grade
 4. **Selection.** By the pre-registered rule (best val QWK), A at 512 px replaces A at 256 px. It is a
    deviation from the paper's 256 px input and is reported next to the 256 px baseline, not instead of it.
 
+## 12. Run A at 512 px for 30 epochs (2026-12-06)
+
+**Setup.** As `clean-A-ce-512` (§11) with `--epochs 30 --patience 0`; plan and decision rule in §8, step 3.
+Ran uninterrupted in 5.5 h (14:59–20:29). W&B: `clean-A-ce-512-e30` (dy61zsne) / `clean-A-ce-512-e30-eval`
+(jsdh179a).
+
+**Learning curve.** Validation CE reached its minimum at epoch 13 (0.386) and rose to 0.561 by epoch 30 while
+training CE fell from 0.38 to 0.15: the model overfits for the last 17 epochs. Validation QWK was noisy
+(0.78–0.81) up to epoch 18, then flat at 0.809–0.816 for epochs 19–30, through the whole annealing phase. Best
+checkpoint: epoch 24 (val QWK 0.816; 0.817 in fp32).
+
+**Decision (pre-registered, clean val, paired patient-group bootstrap):** val QWK 30 − 15 epochs = **−0.002
+[−0.014, +0.009]**, CI includes 0 → **15 epochs stays**; A at 512 px, 15 epochs (§11) remains the selected model.
+Test and IDRiD were scored once, for the record:
+
+| Metric | 512 px, 15 ep. (epoch 11) | 512 px, 30 ep. (epoch 24) | 30 − 15 (paired) |
+|---|---|---|---|
+| Val QWK | 0.819 | 0.817 | −0.002 [−0.014, +0.009] |
+| Val balanced accuracy | 0.535 | 0.576 | **+0.041** [+0.018, +0.065] |
+| Val kappa | 0.684 | 0.664 | **−0.020** [−0.033, −0.006] |
+| Test QWK | 0.808 [0.791, 0.825] | 0.812 [0.796, 0.827] | +0.003 [−0.008, +0.015] |
+| Test kappa | 0.670 | 0.653 | **−0.017** [−0.030, −0.003] |
+| Test balanced accuracy | 0.562 | 0.578 | +0.016 [−0.008, +0.039] |
+| Test referable sens. / spec. | 0.813 / 0.961 | 0.782 / 0.970 | sens. **−0.031** [−0.045, −0.017] |
+| Test recall grade 0–4 | 0.97 / 0.11 / 0.76 / 0.35 / 0.62 | 0.97 / 0.16 / 0.68 / 0.42 / 0.66 | |
+| Temperature / test ECE after scaling | 1.05 / 0.013 | 1.54 / 0.027 | |
+| IDRiD QWK | 0.815 [0.780, 0.845] | 0.780 [0.735, 0.818] | **−0.035** [−0.071, −0.003] |
+| IDRiD kappa | 0.492 | 0.442 | **−0.050** [−0.096, −0.005] |
+| IDRiD referable sens. / spec. | 0.898 / 0.943 | 0.789 / 0.948 | sens. **−0.108** [−0.144, −0.076] |
+| IDRiD recall grade 0–4 | 0.77 / 0.52 / 0.80 / 0.22 / 0.40 | 0.82 / 0.36 / 0.58 / 0.32 / 0.40 | |
+
+**Findings**
+
+1. **Not under-trained.** Doubling the schedule leaves QWK unchanged on val and test. The extra epochs fit the
+   training set (CE 0.30 → 0.15) without improving ranking or agreement, so a 100-epoch run (the paper's
+   setting) would not be expected to help, and on IDRiD it is likely to hurt.
+2. **Longer training moves the operating point, like class weights did (§9).** Severe NPDR and Mild NPDR
+   recall rise (test 0.35 → 0.42, 0.11 → 0.16) and Moderate NPDR recall falls (0.76 → 0.68), so balanced
+   accuracy goes up while kappa and referable sensitivity go down. QWK does not separate the two.
+3. **It generalises worse to the external cohort.** On IDRiD, Moderate NPDR recall drops from 0.80 to 0.58 and
+   referable sensitivity by 11 points; calibration is also worse (T = 1.54, IDRiD ECE 0.224 vs 0.161).
+   Overfitting to EAM's image characteristics shows up as domain-shift sensitivity.
+4. Caveat: one seed per configuration; the val QWK difference is far inside seed noise, but the IDRiD
+   referable-sensitivity loss is large (−11 points, CI excludes 0).
+
 ## Artefacts
 
 | Item | Location |
 |---|---|
-| Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce`, `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt`, `models/clean_v1_A_ce_512` (selected, epoch 11 of an interrupted 15-epoch run) |
+| Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce`, `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt`, `models/clean_v1_A_ce_512` (selected, epoch 11 of an interrupted 15-epoch run), `models/clean_v1_A_ce_512_e30` (30 epochs, not selected) |
 | Evaluation summary | `models/swinv2_dr_ce/eval_summary.json`, `calibration.json`, confusion/reliability PNGs |
 | Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log`; `models/clean_{A_ce,B_ce_sqrt,C_focal_sqrt}.log`, `models/clean_eval_*.log` |
-| Paired comparison | `models/clean_v1_comparison/paired.json` (loss options), `models/clean_v1_resolution/paired.json` (A, B, A 512 px) (`scripts/compare_runs.py`) |
+| Paired comparison | `models/clean_v1_comparison/paired.json` (loss options), `models/clean_v1_resolution/paired.json` (A, B, A 512 px 15 and 30 epochs) (`scripts/compare_runs.py`) |
 | Decision rules | `models/clean_v1_decision/decision_rules.json` (`scripts/tune_decision.py`) |
 | W&B project `dr-grading-swinv2` | runs `ce-unweighted` (u1h21b9m), `ce-sqrt-weights` (ky6acpyp), `ce-unweighted-eval` (becfqzw1) |
 | Decision log | `docs/llm_prompts_log.md` entries 012–021 |

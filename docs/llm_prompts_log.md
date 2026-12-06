@@ -237,3 +237,11 @@ python3 scripts/log_prompt.py \
 - **Adopted:** results_summary: run-status table for all clean-split runs (epochs done, best epoch, val/test/IDRiD QWK, status), headline 9 qualified (B keeps a 3.9-point val balanced-accuracy edge; A 512 px matches it on test), section 9.4 selection marked superseded by section 11. Launched clean-A-ce-512-e30 (A recipe, 512 px, --epochs 30 --patience 0) detached with nohup/setsid, log models/clean_A_ce_512_e30.log.
 - **Modified:** Noted that val QWK differs between the training log (bf16 autocast, 0.821) and compare_runs (fp32, 0.819) for the 512 px epoch-11 checkpoint; the doc tables use the fp32 values.
 - **Discarded:** None.
+
+### Entry 025 — 2026-12-06T23:25:50+01:00
+- **Phase:** Phase 1 - GPU Track (30 epochs at 512 px, results)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `are you done with the training, what are the results?`
+- **Adopted:** clean-A-ce-512-e30 finished 30/30 epochs (5.5 h, no interruption); best epoch 24, val QWK 0.816. Evaluated once on test/IDRiD and compared with compare_runs (patient-group paired bootstrap). Pre-registered rule: val QWK 30-15 = -0.002 [-0.014,+0.009] -> 15 epochs stays, A 512 px 15 epochs remains selected. 30 epochs: val CE minimum at epoch 13 then rising to 0.561 (train CE 0.15); val balanced acc +0.041, val kappa -0.020; test QWK 0.812 vs 0.808 (+0.003 n.s.), kappa -0.017, referable sens -0.031; IDRiD QWK 0.815 -> 0.780 (-0.035 [-0.071,-0.003]), referable sens 0.898 -> 0.789; T 1.54. Documented as results_summary section 12, headline 10, run-status table updated.
+- **Modified:** Interpreted the extra epochs as an operating-point shift (more Severe/Mild recall, less Moderate recall) plus overfitting that hurts external generalisation, rather than as a gain in balanced accuracy.
+- **Discarded:** Selecting the 30-epoch model for its higher balanced accuracy (would override the pre-registered rule after seeing results); a 100-epoch run.
