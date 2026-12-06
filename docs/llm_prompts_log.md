@@ -204,3 +204,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** Reported the result against the leaky-split model: balanced accuracy 0.694 -> 0.54 on clean val (paper 69.6% inflated by shortcut/leakage); EAM test and IDRiD now agree (0.785 vs 0.778); IDRiD improved vs the leaky-split model (QWK 0.765 -> 0.778, referable sens 0.855 -> 0.910). Recorded B as the alternative if minority recall is the goal instead of overriding the selection rule after seeing test results.
 - **Discarded:** Picking a model on test or IDRiD numbers; focal loss as default (no gain over sqrt CE on EAM, worst calibration T=0.46, shifts IDRiD Moderate to Mild costing 14 points referable sensitivity).
 - **Notes:** One seed per configuration; A/B differences are within 1 QWK point.
+
+### Entry 021 — 2026-12-06T20:40:00+01:00
+- **Phase:** Explainability (Heatmaps)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `could i compute and display the heatmaps with what i currently have`
+- **Adopted:** Grad-CAM on the last block of SwinV2 stages 4 (16x16) and 3 (32x32) via a forward hook + torch.autograd.grad (no parameter grads touched), tokens reshaped (B, H*W, C) -> (B, C, H, W); occlusion (64 px patch, stride 32, mean-colour fill) as a model-agnostic cross-check; targets pred / referable log-odds / single grade. Checks: rim enrichment (Zhang 2025 rim focus), lesion enrichment + pointing game against IDRiD segmentation masks (MA/HE/EX/SE, optic disc share), cascading randomisation check (Adebayo 2018). New: src/explain.py, scripts/explain_heatmaps.py, app/heatmap_viewer.py, download_data --dataset idrid-seg, tests/test_explain.py, docs/explainability.md.
+- **Modified:** Maps and masks are computed in model-input space (images squashed to 512x512 as in training) and only resized back for display; masks downsampled with BOX so microaneurysms survive. Own Grad-CAM instead of the pytorch-grad-cam package (listed in the `explain` extra) to avoid reshape/tuple-output issues with HF Swin blocks and keep the dependency optional.
+- **Discarded:** Attention rollout (no CLS token, shifted windows); pixel-level gradient methods (noisy at fundus scale); using the IDRiD grading images for the lesion check (no masks; segmentation set numbering differs).
+- **Notes:** Tested on a randomly initialised SwinV2 with the A-512 config (cloud has no checkpoint): 10 unit tests, CLI end to end on synthetic images, Streamlit AppTest. Real maps still to be generated on the 4090.
