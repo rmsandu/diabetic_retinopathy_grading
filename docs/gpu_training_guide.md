@@ -159,6 +159,30 @@ uv run python -m scripts.evaluate_model --model-dir models/clean_v1_A_ce \
   --split-manifest data/splits/eam_clean_v1.csv.gz
 ```
 
+### Resuming an interrupted run
+
+After every epoch, training writes `resume_state.pt` to `--output-dir` (~330 MB: weights, AdamW moments, the
+learning-rate schedule position, best-QWK/early-stopping counters, history, random-number state and the W&B run
+id). It is replaced atomically each epoch and deleted when the run finishes. If the run is interrupted (WSL
+shutdown, sleep, crash), rerun **the same command** with `--resume`:
+```bash
+uv run python -m scripts.train_swin $COMMON --loss ce --class-weights none --image-size 512 \
+  --batch-size 32 --grad-accum 8 --output-dir models/clean_v1_A_ce_512 --wandb-run-name clean-A-ce-512 --resume
+```
+- The run continues at the epoch after the last completed one; the partial epoch is lost (≤ 11 min at 512 px).
+- The data order and augmentations of the remaining epochs match an uninterrupted run (the random state is
+  restored at the epoch boundary); results agree up to GPU kernel non-determinism.
+- Arguments that define the training trajectory (backbone, epochs, batch size, grad-accum, lr, weight decay,
+  warmup, loss, class weights, augmentation, split, image size, seed, …) must match the saved run, or resuming
+  is refused with the differences listed. `--num-workers`, `--patience` and W&B flags may change.
+- The W&B run continues under the same id; its summary records `resumed_at_epochs`.
+- `training_history.json` is now written after every epoch, so an interrupted run keeps its history.
+- Runs started before this feature (e.g. the first `clean_v1_A_ce_512` run) have no state file and cannot be
+  resumed.
+
+The WSL VM stops when Windows restarts (e.g. for updates) or when `wsl --shutdown` runs; for multi-hour runs,
+pause Windows updates and keep the machine from hibernating.
+
 ---
 
 ## 5. Calibration, External Validation & Hardware Profiling

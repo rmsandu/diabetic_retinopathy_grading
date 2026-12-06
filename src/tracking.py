@@ -59,12 +59,17 @@ def init_run(
     group: str | None = None,
     name: str | None = None,
     project: str | None = None,
+    resume_id: str | None = None,
 ):
     """Start a W&B run. Returns ``None`` when tracking is disabled/unavailable.
 
     Evaluation deliberately starts a *new* run (same group) instead of resuming the finished
     training run: summary updates on resumed finished runs are not reliably persisted server-side
     and resuming also overwrites the training run's job_type/tags.
+
+    ``resume_id`` continues an interrupted (crashed) training run under the same id, so its
+    curves stay in one run; config values that changed on restart (e.g. ``num_workers``) are
+    overwritten rather than rejected.
     """
     if args.wandb_mode == "disabled":
         return None
@@ -85,7 +90,11 @@ def init_run(
         "group": args.wandb_group or group,
         "name": args.wandb_run_name or name,
     }
+    if resume_id is not None:
+        kwargs.update(id=resume_id, resume="must", config=None)
     run = wandb.init(**kwargs)
+    if resume_id is not None:
+        run.config.update(config, allow_val_change=True)
     print(f"W&B run: {run.name} ({run.id}) mode={args.wandb_mode} url={run.url or 'n/a'}")
     return run
 

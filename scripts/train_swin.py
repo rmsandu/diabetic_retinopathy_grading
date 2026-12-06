@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from PIL import Image
 from sklearn.metrics import (
@@ -23,6 +22,7 @@ from sklearn.metrics import (
     f1_score,
     roc_auc_score,
 )
+from torch import nn
 from torch.utils.data import DataLoader, Dataset, Subset
 from torchvision import transforms
 from torchvision.datasets import ImageFolder
@@ -34,7 +34,7 @@ from transformers import (
 )
 
 from scripts.download_data import check_grade_folders, discover_eam_splits
-from src import tracking
+from src import resume, tracking
 from src.clean_split import load_clean_split, sha256_file
 from src.constants import DEFAULT_BACKBONE, ICDR_LABELS, REFERABLE_DR_THRESHOLD
 from src.losses import FocalLoss, focal_terms
@@ -336,7 +336,18 @@ def main() -> None:
         default=0,
         help="0 uses full EAM train split; >0 uses stratified subset for faster iteration.",
     )
-    parser.add_argument("--patience", type=int, default=5)
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=5,
+        help="Stop after N epochs without val QWK improvement; 0 turns early stopping off.",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help=f"Continue an interrupted run from {resume.STATE_FILENAME} in --output-dir (saved after "
+        "every epoch, removed when the run finishes). Pass the same arguments as the original run.",
+    )
     parser.add_argument("--num-workers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
@@ -448,8 +459,34 @@ def main() -> None:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
-    with (args.output_dir / "training_config.json").open("w", encoding="utf-8") as f:
-        json.dump(config, f, indent=2)
+
+    history: list[dict[str, float]] = []
+    best_qwk = -1.0
+    best_epoch = 0
+    epochs_no_improve = 0
+    global_step = 0
+    start_epoch = 1
+    resumed_at: list[int] = []
+    saved_state: dict | None = None
+    if args.resume:
+        saved_state = resume.load_state(args.output_dir, config)
+        model.load_state_dict(saved_state["model"])
+        optimizer.load_state_dict(saved_state["optimizer"])
+        scheduler.load_state_dict(saved_state["scheduler"])
+        history = saved_state["history"]
+        best_qwk = saved_state["best_qwk"]
+        best_epoch = saved_state["best_epoch"]
+        epochs_no_improve = saved_state["epochs_no_improve"]
+        global_step = saved_state["global_step"]
+        start_epoch = saved_state["epoch"] + 1
+        resumed_at = [*saved_state["resumed_at"], start_epoch]
+        print(
+            f"Resuming {args.output_dir} at epoch {start_epoch}/{args.epochs} "
+            f"(best val QWK {best_qwk:.4f} at epoch {best_epoch}, step {global_step})"
+        )
+    else:
+        with (args.output_dir / "training_config.json").open("w", encoding="utf-8") as f:
+            json.dump(config, f, indent=2)
 
     train_counts = np.bincount(np.asarray(sampled_targets, dtype=np.int64), minlength=5)
     val_counts = np.bincount(np.asarray(val_folder.targets, dtype=np.int64), minlength=5)
@@ -482,6 +519,7 @@ def main() -> None:
                 sum(p.numel() for p in model.parameters() if p.requires_grad)
             ),
         },
+        resume_id=saved_state["wandb_run_id"] if saved_state else None,
     )
     if run is not None:
         run.define_metric("trainer/global_step")
@@ -492,14 +530,16 @@ def main() -> None:
         run.define_metric("val/qwk", summary="max")
         run.define_metric("val/loss", summary="min")
         tracking.save_run_reference(run, args.output_dir)
+        if resumed_at:
+            run.summary["resumed_at_epochs"] = resumed_at
 
-    history: list[dict[str, float]] = []
-    best_qwk = -1.0
-    best_epoch = 0
-    epochs_no_improve = 0
-    global_step = 0
+    if saved_state is not None:
+        # Last, after model init and W&B setup, so the next epoch draws the same shuffle order and
+        # augmentation seeds as it would have without the interruption.
+        resume.restore_rng_state(saved_state["rng"])
+        del saved_state
 
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.perf_counter()
         model.train()
         optimizer.zero_grad(set_to_none=True)
@@ -621,14 +661,34 @@ def main() -> None:
             print(f"  -> Saved new best checkpoint (val_qwk={best_qwk:.4f}) to {args.output_dir}")
         else:
             epochs_no_improve += 1
-            if epochs_no_improve >= args.patience:
-                print(
-                    f"Early stopping triggered after {args.patience} epochs without QWK improvement."
-                )
-                break
 
-    with (args.output_dir / "training_history.json").open("w", encoding="utf-8") as f:
-        json.dump(history, f, indent=2)
+        with (args.output_dir / "training_history.json").open("w", encoding="utf-8") as f:
+            json.dump(history, f, indent=2)
+        if args.patience > 0 and epochs_no_improve >= args.patience:
+            print(f"Early stopping triggered after {args.patience} epochs without QWK improvement.")
+            break
+        if epoch < args.epochs:
+            # Saved after the best checkpoint: a crash in between replays this epoch on resume.
+            resume.save_state(
+                args.output_dir,
+                {
+                    "epoch": epoch,
+                    "global_step": global_step,
+                    "best_qwk": best_qwk,
+                    "best_epoch": best_epoch,
+                    "epochs_no_improve": epochs_no_improve,
+                    "history": history,
+                    "resumed_at": resumed_at,
+                    "config": config,
+                    "wandb_run_id": run.id if run is not None else None,
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "scheduler": scheduler.state_dict(),
+                    "rng": resume.capture_rng_state(),
+                },
+            )
+
+    resume.clear_state(args.output_dir)
     print(f"Training complete. Best val QWK: {best_qwk:.4f} (epoch {best_epoch})")
 
     if run is not None:
