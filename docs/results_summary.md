@@ -1,4 +1,4 @@
-# SwinV2-tiny DR Grading — Results Summary (2026-12-05, clean-split results added 2026-12-06)
+# SwinV2-tiny DR Grading — Results Summary (2026-12-05, clean-split and 512 px results added 2026-12-06)
 
 Summary of the first training/evaluation cycle on the `gpu-swin-training` branch: dataset audit, smoke test,
 two full training runs (unweighted vs `sqrt`-weighted cross-entropy), evaluation with bootstrap confidence
@@ -30,6 +30,11 @@ intervals, and a side-by-side comparison with the reference paper:
 8. Class-weighted CE and focal loss raise balanced accuracy by 3.3 points on test (Severe NPDR recall 0.32 →
    0.43–0.47) but lower unweighted kappa by 3 points; QWK is unchanged. Selected by the pre-registered rule
    (val QWK): **unweighted CE (run A)**.
+9. **Resolution matters more than the loss ([§11](#11-run-a-at-512-px-2026-12-06)).** Run A at 512 px instead
+   of 256 px improves every EAM test metric with paired CIs excluding 0: QWK 0.785 → 0.808, kappa +3.9 points,
+   balanced accuracy +2.4, referable sensitivity 0.751 → 0.813. IDRiD QWK 0.778 → 0.815. The gain is in Moderate
+   NPDR (recall 0.68 → 0.76), not in Mild NPDR (0.10 → 0.11). New selection by val QWK: **A at 512 px**
+   (a deviation from the paper's 256 px, reported next to the 256 px baseline).
 
 ---
 
@@ -305,7 +310,7 @@ training longer:
 clean val split only, then evaluate once on test and IDRiD. Question: can A reach B's minority-grade recall
 (+3 balanced-accuracy points) without retraining, and what does that cost in kappa? Results in §10.
 
-**2. Run A at 512 px instead of 256 px (~2 h).** The largest expected gain. Mild NPDR is the bottleneck (recall
+**2. Run A at 512 px instead of 256 px (~2 h) — done, §11.** The largest expected gain. Mild NPDR is the bottleneck (recall
 0.10–0.19) and is defined by microaneurysms, a few pixels wide in a 600 px photo and largely lost at 256 px.
 The SwinV2 checkpoint accepts 384 and 512 px inputs (checked; ~2.5× slower per batch at 512). Implemented as
 `--image-size`; a deviation from the paper's 256 px setup, reported next to the 256 px baseline, not instead
@@ -460,14 +465,68 @@ balanced accuracy by 4.3 points [+0.4, +8.7]. Full numbers: `models/clean_v1_dec
 a QWK-optimised operating point and the kappa-kept offsets as the balanced operating point, each labelled as
 post-hoc. Rules were selected on val; test and IDRiD were scored once.
 
+## 11. Run A at 512 px (2026-12-06)
+
+**Setup.** Run A's recipe with `--image-size 512` (batch 32 × grad-accum 8, so the effective batch stays 256;
+~11 min/epoch, peak 17.7 GB on the RTX 4090). Resolution is the only change. W&B: `clean-A-ce-512` (zi4vcm59) /
+`clean-A-ce-512-eval` (gkjhqo9k).
+
+**Interrupted run.** The run stopped 36% into epoch 14 of 15 (02:49; no error in the log, and the machine
+had restarted by the next morning, so the process was killed rather than crashed). Epochs 1–13 completed; the best checkpoint is **epoch 11** (val QWK 0.821; epochs 12–13: 0.817, 0.819).
+It was evaluated as is, not restarted: the checkpoint held only the weights (no optimizer, schedule or RNG
+state), so a restart would have been a different run, and at epoch 12 of the cosine schedule the learning rate
+is ~20% of its peak (run A gained 0.004 val QWK from epoch 11 to its best). The comparison is therefore
+conservative for 512 px: 11 epochs vs A's 13. Training now saves a resumable state every epoch (`--resume`,
+GPU guide §4).
+
+**Clean test** (n = 8,871, 4,660 patient groups; 95% CIs from 2,000 group resamples; paired differences from
+`scripts/compare_runs.py`, same resamples for both models):
+
+| Metric | A 256 px | A 512 px | 512 − 256 (paired) |
+|---|---|---|---|
+| QWK | 0.785 [0.766, 0.802] | **0.808** [0.791, 0.825] | **+0.024** [+0.011, +0.036] |
+| Cohen's kappa | 0.631 [0.610, 0.650] | **0.670** [0.650, 0.689] | **+0.039** [+0.025, +0.053] |
+| Balanced accuracy | 0.538 [0.510, 0.566] | **0.562** [0.534, 0.591] | **+0.024** [+0.004, +0.045] |
+| Macro F1 | 0.577 | **0.601** | **+0.024** [+0.001, +0.048] |
+| Macro AUROC | 0.898 | **0.915** | |
+| Accuracy | 0.869 | **0.879** | |
+| Referable sensitivity | 0.751 [0.729, 0.774] | **0.813** [0.792, 0.833] | **+0.062** [+0.046, +0.078] |
+| Referable specificity | **0.972** [0.968, 0.976] | 0.961 [0.956, 0.966] | |
+| Referable AUROC | 0.945 | **0.956** | |
+| ECE after scaling (T) | 0.016 (T = 1.24) | **0.013** (T = 1.05) | |
+| Recall grade 0–4 | 0.97 / 0.10 / 0.68 / 0.32 / 0.62 | 0.97 / 0.11 / 0.76 / 0.35 / 0.62 | |
+
+Validation (same comparison): QWK 0.797 → 0.819 (+0.021 [+0.010, +0.034]), kappa +0.032 [+0.019, +0.046],
+balanced accuracy −0.007 [−0.025, +0.013]. Against B on test: QWK +0.026 [+0.013, +0.039], kappa +0.070
+[+0.053, +0.084], balanced accuracy −0.008 [−0.032, +0.013] (B's minority-recall advantage over A is gone).
+
+**IDRiD external** (n = 516): QWK 0.778 → **0.815** [0.780, 0.845] (+0.036 [+0.004, +0.074]); kappa 0.469 →
+0.492; balanced accuracy 0.518 → 0.543; referable sensitivity 0.910 → 0.898 at specificity 0.907 → **0.943**;
+referable AUROC 0.973 → 0.977; ECE after scaling 0.221 → 0.161. Recall grade 0–4: 0.77 / 0.52 / 0.80 / 0.22 / 0.40.
+
+**Findings**
+
+1. **Resolution is the largest single gain so far**, larger than any loss or decision rule, and it improves
+   agreement and minority recall together instead of trading one for the other (§9.4, §10).
+2. **The gain is not where it was expected.** Mild NPDR recall stays at 0.11 on EAM test; the improvement is in
+   Moderate NPDR (0.68 → 0.76, mostly fewer Moderate → No DR errors) and referable sensitivity (+6 points). On
+   IDRiD, whose photos are 4288 px, Mild recall moves 0.48 → 0.52 (within noise). Mild NPDR at ~600 px EAM
+   source resolution may be near the limit of what the labels and images support.
+3. **Better calibrated**: T = 1.05 (vs 1.24) and lower IDRiD ECE (0.161 vs 0.221). Cost: training is ~4.2×
+   slower per epoch (654 s vs 156 s). Single-image inference p50 was 10.8 ms on the RTX 4090 (256 px model:
+   14.7 ms in its own evaluation run); at batch size 1 the GPU is not saturated, so this is not a throughput
+   comparison.
+4. **Selection.** By the pre-registered rule (best val QWK), A at 512 px replaces A at 256 px. It is a
+   deviation from the paper's 256 px input and is reported next to the 256 px baseline, not instead of it.
+
 ## Artefacts
 
 | Item | Location |
 |---|---|
-| Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce` (selected), `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt` |
+| Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce`, `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt`, `models/clean_v1_A_ce_512` (selected, epoch 11 of an interrupted 15-epoch run) |
 | Evaluation summary | `models/swinv2_dr_ce/eval_summary.json`, `calibration.json`, confusion/reliability PNGs |
 | Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log`; `models/clean_{A_ce,B_ce_sqrt,C_focal_sqrt}.log`, `models/clean_eval_*.log` |
-| Paired comparison | `models/clean_v1_comparison/paired.json` (`scripts/compare_runs.py`) |
+| Paired comparison | `models/clean_v1_comparison/paired.json` (loss options), `models/clean_v1_resolution/paired.json` (A, B, A 512 px) (`scripts/compare_runs.py`) |
 | Decision rules | `models/clean_v1_decision/decision_rules.json` (`scripts/tune_decision.py`) |
 | W&B project `dr-grading-swinv2` | runs `ce-unweighted` (u1h21b9m), `ce-sqrt-weights` (ky6acpyp), `ce-unweighted-eval` (becfqzw1) |
 | Decision log | `docs/llm_prompts_log.md` entries 012–021 |
