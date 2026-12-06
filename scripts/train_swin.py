@@ -38,6 +38,16 @@ from src import resume, tracking
 from src.clean_split import load_clean_split, sha256_file
 from src.constants import DEFAULT_BACKBONE, ICDR_LABELS, REFERABLE_DR_THRESHOLD
 from src.losses import FocalLoss, focal_terms
+from src.paper_check import (
+    PAPER_RECIPE,
+    SELECT_METRICS,
+    is_original_file,
+    paper_match_summary,
+    patience_exhausted,
+    recipe_deviations,
+    should_stop_early,
+    subset_metrics,
+)
 
 
 def set_seed(seed: int) -> None:
@@ -287,8 +297,16 @@ def evaluate_split(
     return metrics, report, y_true, y_pred
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Fine-tune SwinV2-tiny for 5-class DR grading.")
+    parser.add_argument(
+        "--recipe",
+        choices=["custom", "paper"],
+        default="custom",
+        help="paper = Isztl et al. 2026 recipe as defaults: provided folders, full train folder, "
+        "100-epoch cosine schedule, unweighted CE, no augmentation, no early stopping, best epoch "
+        "by val balanced accuracy. Flags given explicitly still win and are logged as deviations.",
+    )
     parser.add_argument("--eam-dir", type=Path, default=Path("data/eam"))
     parser.add_argument("--output-dir", type=Path, default=Path("models/swinv2_dr"))
     parser.add_argument("--backbone", type=str, default=DEFAULT_BACKBONE)
@@ -340,13 +358,27 @@ def main() -> None:
         "--patience",
         type=int,
         default=5,
-        help="Stop after N epochs without val QWK improvement; 0 turns early stopping off.",
+        help="Stop after this many epochs without improving --select-metric; 0 disables.",
     )
     parser.add_argument(
         "--resume",
         action="store_true",
         help=f"Continue an interrupted run from {resume.STATE_FILENAME} in --output-dir (saved after "
         "every epoch, removed when the run finishes). Pass the same arguments as the original run.",
+    )
+    parser.add_argument(
+        "--select-metric",
+        choices=sorted(SELECT_METRICS),
+        default="qwk",
+        help="Validation metric that picks the saved checkpoint (and drives --patience).",
+    )
+    parser.add_argument(
+        "--stop-after-epochs",
+        type=int,
+        default=0,
+        help="Stop after N epochs but keep the LR schedule of --epochs, so epochs 1..N get the "
+        "same learning rates as in the full run (e.g. --epochs 100 --stop-after-epochs 15). "
+        "0 = run all --epochs.",
     )
     parser.add_argument("--num-workers", type=int, default=6)
     parser.add_argument("--seed", type=int, default=42)
@@ -362,7 +394,25 @@ def main() -> None:
         help="Upload the best checkpoint as a versioned W&B model artifact at the end of training.",
     )
     tracking.add_wandb_args(parser)
-    args = parser.parse_args()
+    return parser
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse twice: once for --recipe, then with that recipe's values as defaults."""
+    parser = build_parser()
+    pre, _ = parser.parse_known_args(argv)
+    if pre.recipe == "paper":
+        parser.set_defaults(**PAPER_RECIPE)
+    args = parser.parse_args(argv)
+    if args.stop_after_epochs < 0 or args.stop_after_epochs > args.epochs:
+        parser.error("--stop-after-epochs must be between 0 and --epochs")
+    if args.patience < 0:
+        parser.error("--patience must be >= 0")
+    return args
+
+
+def main() -> None:
+    args = parse_args()
 
     set_seed(args.seed)
     device = torch.device(
@@ -378,11 +428,25 @@ def main() -> None:
         else (torch.float16 if device.type == "cuda" else None)
     )
     print(f"Device: {device} | AMP dtype: {amp_dtype} | Backbone: {args.backbone}")
+    deviations = recipe_deviations(vars(args))
+    if args.recipe == "paper":
+        if deviations:
+            print("[WARN] --recipe paper with deviations from the paper (paper -> ours):")
+            for key, (paper_value, ours) in deviations.items():
+                print(f"         {key}: {paper_value} -> {ours}")
+        else:
+            print("Recipe: paper (Isztl et al. 2026), no deviations.")
+    if args.stop_after_epochs:
+        print(
+            f"LR schedule spans {args.epochs} epochs; training stops after {args.stop_after_epochs}."
+        )
+    select_key = SELECT_METRICS[args.select_metric]
 
     processor = AutoImageProcessor.from_pretrained(args.backbone)
     image_size = configure_image_size(processor, args.image_size)
     print(f"Input size: {image_size}x{image_size}")
     split_info: dict[str, str] = {}
+    val_is_original: np.ndarray | None = None  # only for the provided folders
     if args.split_manifest is not None:
         records = load_clean_split(args.split_manifest, args.id_registry, args.eam_root)
         train_folder: Dataset = RecordDataset(records["train"])
@@ -401,6 +465,11 @@ def main() -> None:
         val_folder = ImageFolder(splits["val"])
         check_grade_folders(train_folder.class_to_idx)
         check_grade_folders(val_folder.class_to_idx)
+        # Original photos in the provided val folder, to track the augmentation shortcut per epoch.
+        val_is_original = np.array(
+            [bool(is_original_file(path)) for path, _ in val_folder.samples], dtype=bool
+        )
+        print(f"Val originals: {int(val_is_original.sum())} of {len(val_is_original)} files")
 
     train_indices = stratified_subsample_indices(
         train_folder.targets, args.max_train_samples, args.seed
@@ -461,7 +530,7 @@ def main() -> None:
     config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
 
     history: list[dict[str, float]] = []
-    best_qwk = -1.0
+    best_score = -1.0  # best value of --select-metric so far
     best_epoch = 0
     epochs_no_improve = 0
     global_step = 0
@@ -474,7 +543,8 @@ def main() -> None:
         optimizer.load_state_dict(saved_state["optimizer"])
         scheduler.load_state_dict(saved_state["scheduler"])
         history = saved_state["history"]
-        best_qwk = saved_state["best_qwk"]
+        # "best_qwk": states saved before --select-metric existed (always QWK then).
+        best_score = saved_state.get("best_score", saved_state.get("best_qwk"))
         best_epoch = saved_state["best_epoch"]
         epochs_no_improve = saved_state["epochs_no_improve"]
         global_step = saved_state["global_step"]
@@ -482,7 +552,7 @@ def main() -> None:
         resumed_at = [*saved_state["resumed_at"], start_epoch]
         print(
             f"Resuming {args.output_dir} at epoch {start_epoch}/{args.epochs} "
-            f"(best val QWK {best_qwk:.4f} at epoch {best_epoch}, step {global_step})"
+            f"(best {select_key} {best_score:.4f} at epoch {best_epoch}, step {global_step})"
         )
     else:
         with (args.output_dir / "training_config.json").open("w", encoding="utf-8") as f:
@@ -504,6 +574,7 @@ def main() -> None:
             "torch_version": torch.__version__,
             **split_info,
             "input_size": image_size,
+            "recipe_deviations": {k: list(v) for k, v in deviations.items()},
             "n_train": len(train_ds),
             "n_train_full": len(train_folder),
             "n_val": len(val_ds),
@@ -528,6 +599,7 @@ def main() -> None:
         run.define_metric("epoch/*", step_metric="epoch")
         run.define_metric("val/*", step_metric="epoch")
         run.define_metric("val/qwk", summary="max")
+        run.define_metric("val/balanced_acc", summary="max")
         run.define_metric("val/loss", summary="min")
         tracking.save_run_reference(run, args.output_dir)
         if resumed_at:
@@ -539,6 +611,7 @@ def main() -> None:
         resume.restore_rng_state(saved_state["rng"])
         del saved_state
 
+    stop_now = False
     for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.perf_counter()
         model.train()
@@ -603,6 +676,11 @@ def main() -> None:
         val_metrics, val_report, val_true, val_pred = evaluate_split(
             model, val_loader, device, amp_dtype, cw, focal_gamma
         )
+        if val_is_original is not None and val_is_original.any():
+            orig = subset_metrics(val_true[val_is_original], val_pred[val_is_original])
+            val_metrics["val_orig_balanced_acc"] = orig["balanced_accuracy"]
+            val_metrics["val_orig_acc"] = orig["accuracy"]
+            val_metrics["val_orig_qwk"] = orig["qwk"]
         elapsed = time.perf_counter() - t0
 
         record = {
@@ -618,10 +696,16 @@ def main() -> None:
             f"Epoch {epoch:02d} | train_loss={train_loss:.4f} | val_loss={val_metrics['val_loss']:.4f} | "
             f"acc={val_metrics['val_acc']:.4f} | bacc={val_metrics['val_balanced_acc']:.4f} | "
             f"f1={val_metrics['val_macro_f1']:.4f} | "
-            f"qwk={val_metrics['val_qwk']:.4f} ({elapsed:.1f}s)"
+            f"qwk={val_metrics['val_qwk']:.4f}"
+            + (
+                f" | orig bacc={val_metrics['val_orig_balanced_acc']:.4f}"
+                if "val_orig_balanced_acc" in val_metrics
+                else ""
+            )
+            + f" ({elapsed:.1f}s)"
         )
 
-        is_best = val_metrics["val_qwk"] > best_qwk
+        is_best = val_metrics[select_key] > best_score
         if run is not None:
             payload = {
                 "epoch": epoch,
@@ -648,33 +732,41 @@ def main() -> None:
             run.log(payload)
 
         if is_best:
-            best_qwk = val_metrics["val_qwk"]
+            best_score = val_metrics[select_key]
             best_epoch = epoch
             epochs_no_improve = 0
             if run is not None:
                 run.summary["best/epoch"] = epoch
-                run.summary["best/val_qwk"] = best_qwk
+                run.summary["best/select_metric"] = select_key
                 for k, v in val_metrics.items():
                     run.summary[f"best/{k}"] = v
             model.save_pretrained(args.output_dir)
             processor.save_pretrained(args.output_dir)
-            print(f"  -> Saved new best checkpoint (val_qwk={best_qwk:.4f}) to {args.output_dir}")
+            print(
+                f"  -> Saved new best checkpoint ({select_key}={best_score:.4f}) to {args.output_dir}"
+            )
         else:
             epochs_no_improve += 1
 
+        # Written every epoch so an interrupted run keeps its curves.
         with (args.output_dir / "training_history.json").open("w", encoding="utf-8") as f:
             json.dump(history, f, indent=2)
-        if args.patience > 0 and epochs_no_improve >= args.patience:
-            print(f"Early stopping triggered after {args.patience} epochs without QWK improvement.")
+        if patience_exhausted(epochs_no_improve, args.patience):
+            print(
+                f"Early stopping triggered after {args.patience} epochs without "
+                f"{select_key} improvement."
+            )
             break
+        stop_now = should_stop_early(epoch, args.stop_after_epochs)
         if epoch < args.epochs:
             # Saved after the best checkpoint: a crash in between replays this epoch on resume.
+            # Also kept after --stop-after-epochs, so the run can be extended later with --resume.
             resume.save_state(
                 args.output_dir,
                 {
                     "epoch": epoch,
                     "global_step": global_step,
-                    "best_qwk": best_qwk,
+                    "best_score": best_score,
                     "best_epoch": best_epoch,
                     "epochs_no_improve": epochs_no_improve,
                     "history": history,
@@ -687,20 +779,55 @@ def main() -> None:
                     "rng": resume.capture_rng_state(),
                 },
             )
+        if stop_now:
+            print(
+                f"Stopping after epoch {epoch} (--stop-after-epochs); the LR schedule was "
+                f"planned for {args.epochs} epochs."
+            )
+            break
 
-    resume.clear_state(args.output_dir)
-    print(f"Training complete. Best val QWK: {best_qwk:.4f} (epoch {best_epoch})")
+    if not stop_now:
+        resume.clear_state(args.output_dir)
+    print(f"Training complete. Best {select_key}: {best_score:.4f} (epoch {best_epoch})")
+
+    if args.split_manifest is None and history:
+        match = paper_match_summary(history, args.epochs, deviations)
+        with (args.output_dir / "paper_match_summary.json").open("w", encoding="utf-8") as f:
+            json.dump(match, f, indent=2)
+        paper = match["paper_val_balanced_accuracy"]
+        print(f"Paper comparison (EAM val, all files; paper SwinV2-tiny {paper:.2%}):")
+        for rule, sel in match["selection"].items():
+            verdict = "within" if sel["within_tolerance"] else "outside"
+            print(
+                f"  {rule:<22} epoch {sel['epoch']:>3d}: balanced acc {sel['val_balanced_acc']:.2%} "
+                f"({sel['gap_to_paper_pp']:+.1f} pp, {verdict} +/-{match['tolerance_pp']:g} pp)"
+                + (
+                    f" | originals only {sel['val_orig_balanced_acc']:.2%}"
+                    if "val_orig_balanced_acc" in sel
+                    else ""
+                )
+            )
+        if run is not None:
+            for rule, sel in match["selection"].items():
+                for k, v in sel.items():
+                    run.summary[f"paper_match/{rule}/{k}"] = v
 
     if run is not None:
         run.summary["epochs_completed"] = len(history)
         run.summary["early_stopped"] = len(history) < args.epochs
+        run.summary["stop_after_epochs"] = args.stop_after_epochs
         run.summary["total_train_time_min"] = sum(r["epoch_sec"] for r in history) / 60.0
         if args.wandb_log_model and best_epoch > 0:
             tracking.log_model_artifact(
                 run,
                 args.output_dir,
                 name=f"swinv2-dr-{run.id}",
-                metadata={"best_epoch": best_epoch, "best_val_qwk": best_qwk, **config},
+                metadata={
+                    "best_epoch": best_epoch,
+                    "select_metric": select_key,
+                    "best_score": best_score,
+                    **config,
+                },
                 aliases=["best", f"epoch-{best_epoch}"],
             )
         run.finish()

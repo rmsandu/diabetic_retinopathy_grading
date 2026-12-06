@@ -191,6 +191,57 @@ pause Windows updates and keep the machine from hibernating.
 
 ---
 
+### Paper sanity checks (Isztl et al. 2026, SwinV2-tiny 69.6%)
+
+Three checks, one change at a time. The closer the setup is to the paper's, the closer the number
+should land to 69.6% (the paper's "accuracy" is balanced accuracy on its validation set).
+Run them in order; each takes the output of the one before.
+
+**1. Same data (seconds, no GPU).** Does the local EAM copy have the paper's 143,669 files and the
+same per-split, per-grade counts as our earlier runs (EAM v2)?
+```bash
+uv run python -m scripts.check_eam_version --eam-dir data/eam
+# -> reports/eam_version_check.json; exit code 1 if any check fails
+```
+It also confirms that the paper's "Severe NPDR 8.22%" is the PDR share of the provided train folder
+(9,475 / 115,241). Stop here if a count differs: the scores below are not comparable then.
+
+**2. Same recipe (~4.5-5 min/epoch on the 4090, so ~75 min for 15 epochs, ~8 h for 100).**
+`--recipe paper` sets the paper's values as defaults: provided train/val folders, the full train
+folder (115,241 files incl. augmented copies, not the 30k subset), unweighted CE, no augmentation,
+AdamW 4e-4, wd 0.05, cosine with 10% warmup over **100** epochs, clip 1.0, effective batch 256,
+no early stopping, checkpoint = best val balanced accuracy. `--stop-after-epochs 15` stops after
+15 epochs but keeps the 100-epoch LR schedule, so those 15 epochs get exactly the paper's
+learning rates (warm-up alone lasts 10 epochs).
+```bash
+uv run python -m scripts.train_swin --recipe paper --stop-after-epochs 15 \
+  --output-dir models/paper_match_e15 \
+  --wandb-run-name paper-match-e15 --wandb-tags paper-match
+```
+Any flag given explicitly still wins and is printed and logged as a deviation from the paper.
+At the end it writes `paper_match_summary.json` and prints the best val balanced accuracy under
+both selection rules (best epoch by balanced accuracy, and by standard accuracy) with the gap to
+69.61%. Within about 2 points = our pipeline matches the paper's. Both numbers are optimistic,
+because the epoch is chosen on the same validation set, as in the paper.
+For the full schedule drop `--stop-after-epochs 15` (~8 h, overnight).
+
+Every epoch also logs `val/orig_balanced_acc` and `val/orig_qwk`: the same metrics on the 9,237
+original photos of the val folder only, so the shortcut gap is visible as a curve in W&B.
+
+**3. Shortcut test (~1-2 min).** Score the same checkpoint on augmented copies vs original photos,
+per grade and per augmentation suffix, on the provided val and test folders:
+```bash
+uv run python -m scripts.shortcut_test --model-dir models/paper_match_e15
+# re-analyse without the GPU: add --from-cache (uses models/paper_match_e15/shortcut_logits.npz)
+```
+Writes `shortcut_test.json` and `shortcut_test.png` (recall per grade, originals vs copies). If
+balanced accuracy drops sharply from all files to originals only, the paper's number is helped by
+the augmented copies (grade 0 is never augmented, so "looks augmented" alone means "not grade 0").
+Original vs augmented is read from the file name (`-600` = original, `-600-FA`, `-600-HBF`, ... =
+copy), the scheme checked on all 143,669 files when the clean split was built.
+
+---
+
 ## 5. Calibration, External Validation & Hardware Profiling
 
 Fits Temperature Scaling on EAM `val`, evaluates on EAM `test` (internal) and IDRiD (external), runs blank/noise sanity checks, profiles RTX 4090 latency/VRAM, and exports PNG plots + `eval_summary.json`:
