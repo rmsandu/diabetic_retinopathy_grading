@@ -1,0 +1,73 @@
+-- Schema for the DR clinical prototype (Supabase / Postgres).
+-- Run once in Supabase: Dashboard > SQL Editor > New query > paste > Run.
+-- Safe to re-run (IF NOT EXISTS everywhere).
+
+-- 1. One row per fundus image --------------------------------------------------------------
+create table if not exists public.fundus_images (
+    image_id           text primary key,          -- e.g. train_IDRiD_001 (IDRiD reuses names across its two folders)
+    dataset            text not null default 'IDRiD',
+    idrid_folder       text not null check (idrid_folder in ('train', 'test')),
+                                                  -- IDRiD's own folder. All 516 images are an external test
+                                                  -- set for our model (it was trained on EAM only).
+    original_name      text not null,             -- file name in the IDRiD CSV, e.g. IDRiD_001
+    eye                text not null check (eye in ('left', 'right')),
+    age                smallint not null check (age between 0 and 120),
+    metadata_synthetic boolean not null default true,  -- TRUE: eye and age are generated, IDRiD does not publish them
+    true_grade         smallint check (true_grade between 0 and 4),  -- IDRiD reference grade (ICDR 0-4)
+    dme_grade          smallint check (dme_grade between 0 and 2),   -- IDRiD risk of macular edema
+    image_path         text not null,             -- object path inside the storage bucket
+    width              integer,
+    height             integer,
+    -- Filled by scripts/score_supabase.py or by the API (image_id given):
+    pred_grade         smallint check (pred_grade between 0 and 4),  -- NULL if ungradable
+    pred_status        text check (pred_status in ('graded', 'ungradable')),
+    probabilities      jsonb,                     -- {"No DR": 0.91, "Mild NPDR": 0.05, ...} (temperature-scaled)
+    p_referable        real,                      -- P(grade >= 2)
+    pred_uncertain     boolean,
+    quality_tier       text,                      -- ok | poor | unusable
+    model_version      text,                      -- e.g. clean_v1_A_ce_512@<sha256 prefix of weights>
+    predicted_at       timestamptz,
+    created_at         timestamptz not null default now()
+);
+
+create index if not exists fundus_images_eye_idx   on public.fundus_images (eye);
+create index if not exists fundus_images_age_idx   on public.fundus_images (age);
+create index if not exists fundus_images_grade_idx on public.fundus_images (pred_grade);
+
+-- 2. Physician review (accept / override + comment + timestamp) ------------------------------
+-- Skip this block if Lovable already created an equivalent table.
+create table if not exists public.reviews (
+    id           bigint generated always as identity primary key,
+    image_id     text not null references public.fundus_images (image_id) on delete cascade,
+    model_grade  smallint,                         -- what the model said when the doctor looked
+    model_version text,
+    decision     text not null check (decision in ('accept', 'override')),
+    final_grade  smallint not null check (final_grade between 0 and 4),
+    comment      text,
+    reviewer     text,
+    created_at   timestamptz not null default now()
+);
+create index if not exists reviews_image_idx on public.reviews (image_id, created_at desc);
+
+-- 3. Row-level security ----------------------------------------------------------------------
+-- The upload script and the API use the service-role key, which bypasses RLS.
+-- The Lovable frontend uses the anon (publishable) key, so it needs explicit policies.
+-- DEMO ONLY: open data (IDRiD, CC BY 4.0), no login. With real patient data you would require
+-- `to authenticated` plus per-clinic rules instead of `to anon`.
+alter table public.fundus_images enable row level security;
+alter table public.reviews       enable row level security;
+
+drop policy if exists "demo read images"   on public.fundus_images;
+create policy "demo read images"   on public.fundus_images for select to anon, authenticated using (true);
+
+drop policy if exists "demo read reviews"  on public.reviews;
+create policy "demo read reviews"  on public.reviews       for select to anon, authenticated using (true);
+
+drop policy if exists "demo write reviews" on public.reviews;
+create policy "demo write reviews" on public.reviews       for insert to anon, authenticated with check (true);
+
+-- 4. Storage bucket read access (only needed if the bucket is PRIVATE) -----------------------
+-- Lets the frontend create signed URLs for images in the bucket. A public bucket needs nothing.
+-- drop policy if exists "demo read fundus objects" on storage.objects;
+-- create policy "demo read fundus objects" on storage.objects for select to anon, authenticated
+--     using (bucket_id = 'fundus-images');

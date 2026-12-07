@@ -1,0 +1,303 @@
+"""Serving pipeline tests with a tiny random-weights SwinV2 and a fake Supabase client.
+
+No trained weights, network or Supabase project needed: these check plumbing (shapes,
+probabilities, quality gate, API contract, write-back), not model quality.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+pytest.importorskip("cv2")
+pytest.importorskip("fastapi")
+torch = pytest.importorskip("torch")
+from transformers import Swinv2Config, Swinv2ForImageClassification
+
+REPO = Path(__file__).resolve().parents[1]
+LABELS = ["No DR", "Mild NPDR", "Moderate NPDR", "Severe NPDR", "Proliferative DR"]
+
+
+@pytest.fixture(scope="session")
+def tiny_model_dir(tmp_path_factory) -> Path:
+    d = tmp_path_factory.mktemp("model") / "clean_v1_A_ce_512"
+    cfg = Swinv2Config(
+        image_size=64, patch_size=4, embed_dim=24, depths=[1, 1, 1, 1], num_heads=[1, 1, 2, 2],
+        window_size=4, num_labels=5,
+        id2label=dict(enumerate(LABELS)), label2id={v: k for k, v in enumerate(LABELS)},
+    )
+    torch.manual_seed(0)
+    Swinv2ForImageClassification(cfg).save_pretrained(d)
+    pre = json.loads((REPO / "models/clean_v1_A_ce_512/preprocessor_config.json").read_text())
+    pre["size"] = {"height": 64, "width": 64}
+    (d / "preprocessor_config.json").write_text(json.dumps(pre))
+    (d / "calibration.json").write_text(
+        json.dumps({"temperature": 1.5, "uncertainty_max_prob": 0.65, "uncertainty_margin": 0.15})
+    )
+    return d
+
+
+def fundus_like(seed: int = 0, size=(400, 300)) -> Image.Image:
+    """Orange disc with dark 'vessels' and noise on black: passes the quality gate."""
+    rng = np.random.default_rng(seed)
+    img = Image.new("RGB", size, (0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    w, h = size
+    draw.ellipse([w * 0.1, h * 0.05, w * 0.9, h * 0.95], fill=(190, 90, 40))
+    for _ in range(25):
+        x0, y0 = rng.integers(w * 0.2, w * 0.8), rng.integers(h * 0.2, h * 0.8)
+        draw.line([x0, y0, x0 + rng.integers(-80, 80), y0 + rng.integers(-80, 80)],
+                  fill=(110, 30, 20), width=3)
+    arr = np.asarray(img).astype(np.int16) + rng.integers(-8, 8, (h, w, 3))
+    arr[np.asarray(img).sum(axis=2) == 0] = 0
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+
+def jpeg_bytes(img: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+# ---------- fake Supabase ------------------------------------------------------------------
+class _Query:
+    def __init__(self, db, table):
+        self.db, self.table, self.filters, self.payload, self.op = db, table, [], None, "select"
+        self.rng = None
+
+    def select(self, *_):
+        return self
+
+    def is_(self, col, _null):
+        self.filters.append(lambda r: r.get(col) is None)
+        return self
+
+    def eq(self, col, val):
+        self.filters.append(lambda r: r.get(col) == val)
+        return self
+
+    def order(self, col):
+        return self
+
+    def range(self, a, b):
+        self.rng = (a, b)
+        return self
+
+    def update(self, payload):
+        self.op, self.payload = "update", payload
+        return self
+
+    def upsert(self, rows):
+        self.op, self.payload = "upsert", rows
+        return self
+
+    def execute(self):
+        rows = self.db.setdefault(self.table, {})
+        if self.op == "upsert":
+            for r in self.payload:
+                rows.setdefault(r["image_id"], {}).update(r)
+            return type("R", (), {"data": self.payload})
+        hits = [r for r in rows.values() if all(f(r) for f in self.filters)]
+        if self.op == "update":
+            for r in hits:
+                r.update(self.payload)
+        elif self.rng:
+            hits = sorted(hits, key=lambda r: r["image_id"])[self.rng[0] : self.rng[1] + 1]
+        return type("R", (), {"data": [dict(r) for r in hits]})
+
+
+class _Bucket:
+    def __init__(self, store):
+        self.store = store
+
+    def upload(self, path, data, opts=None):
+        self.store[path] = data
+
+    def download(self, path):
+        if path not in self.store:
+            raise KeyError(path)
+        return self.store[path]
+
+
+class _Storage:
+    def __init__(self):
+        self.objects, self.buckets = {}, []
+
+    def list_buckets(self):
+        return [type("B", (), {"name": n}) for n in self.buckets]
+
+    def create_bucket(self, name, options=None):
+        self.buckets.append(name)
+
+    def from_(self, _bucket):
+        return _Bucket(self.objects)
+
+
+class FakeSupabase:
+    def __init__(self):
+        self.db, self.storage = {}, _Storage()
+
+    def table(self, name):
+        return _Query(self.db, name)
+
+
+# ---------- synthetic metadata + upload -----------------------------------------------------
+def make_fake_idrid(root: Path, n_train=3, n_test=2) -> None:
+    for split, n, folder, csv_name in [
+        ("train", n_train, "a. Training Set", "a. IDRiD_Disease Grading_Training Labels.csv"),
+        ("test", n_test, "b. Testing Set", "b. IDRiD_Disease Grading_Testing Labels.csv"),
+    ]:
+        img_dir = root / "B. Disease Grading/1. Original Images" / folder
+        img_dir.mkdir(parents=True, exist_ok=True)
+        lab_dir = root / "B. Disease Grading/2. Groundtruths"
+        lab_dir.mkdir(parents=True, exist_ok=True)
+        with (lab_dir / csv_name).open("w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["Image name", "Retinopathy grade", "Risk of macular edema "])
+            for i in range(1, n + 1):
+                name = f"IDRiD_{i:03d}"
+                fundus_like(i, (1200, 800)).save(img_dir / f"{name}.jpg")
+                w.writerow([name, i % 5, i % 3])
+
+
+def test_synthetic_metadata_is_deterministic_and_in_range():
+    from scripts.upload_idrid_to_supabase import AGE_MAX, AGE_MIN, synthetic_metadata
+
+    a = synthetic_metadata("train_IDRiD_001")
+    assert a == synthetic_metadata("train_IDRiD_001")
+    assert a["metadata_synthetic"] is True
+    metas = [synthetic_metadata(f"test_IDRiD_{i:03d}") for i in range(200)]
+    assert {m["eye"] for m in metas} == {"left", "right"}
+    assert all(AGE_MIN <= m["age"] <= AGE_MAX for m in metas)
+
+
+def test_upload_script_with_fake_supabase(tmp_path, monkeypatch):
+    import scripts.upload_idrid_to_supabase as up
+
+    make_fake_idrid(tmp_path / "idrid")
+    fake = FakeSupabase()
+    monkeypatch.setattr(up, "get_client", lambda: fake)
+    out_csv = tmp_path / "meta.csv"
+    rc = up.main(["--idrid-dir", str(tmp_path / "idrid"), "--csv", str(out_csv), "--max-side", "512"])
+    assert rc == 0
+    rows = fake.db["fundus_images"]
+    assert set(rows) == {f"train_IDRiD_00{i}" for i in (1, 2, 3)} | {"test_IDRiD_001", "test_IDRiD_002"}
+    r = rows["test_IDRiD_002"]
+    assert r["image_path"] == "idrid/test/IDRiD_002.jpg" and r["idrid_folder"] == "test"
+    assert r["true_grade"] == 2 and r["metadata_synthetic"] is True
+    assert max(r["width"], r["height"]) == 512
+    assert set(fake.storage.objects) == {row["image_path"] for row in rows.values()}
+    assert fake.storage.buckets == ["fundus-images"]
+    assert len(list(csv.DictReader(out_csv.open()))) == 5
+
+
+# ---------- predictor -----------------------------------------------------------------------
+def test_predictor_outputs(tiny_model_dir):
+    from src.inference import Predictor
+
+    p = Predictor.load(tiny_model_dir, device="cpu")
+    assert p.temperature == 1.5 and p.model_version.startswith("clean_v1_A_ce_512@")
+    out = p.predict(fundus_like())
+    probs = np.array(list(out["probabilities"].values()))
+    assert list(out["probabilities"]) == LABELS
+    assert probs.sum() == pytest.approx(1.0, abs=1e-6)
+    assert out["status"] == "graded" and out["quality"]["tier"] in ("ok", "poor")
+    assert out["pred_grade"] == int(probs.argmax())
+    assert out["p_referable"] == pytest.approx(probs[2:].sum())
+    assert out["referable"] == (out["pred_grade"] >= 2)
+
+
+def test_black_image_is_ungradable(tiny_model_dir):
+    from src.inference import Predictor
+
+    out = Predictor.load(tiny_model_dir, device="cpu").predict(Image.new("RGB", (300, 300)))
+    assert out["status"] == "ungradable" and out["pred_grade"] is None
+    assert "black" in out["quality"]["flags"]
+
+
+# ---------- API -------------------------------------------------------------------------------
+@pytest.fixture
+def api_client(tiny_model_dir, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("MODEL_DIR", str(tiny_model_dir))
+    from api import main
+
+    with TestClient(main.app) as c:
+        yield c, main
+
+
+def test_health_and_predict_upload(api_client):
+    c, _ = api_client
+    h = c.get("/health").json()
+    assert h["status"] == "ok" and h["labels"]["2"] == "Moderate NPDR"
+    r = c.post("/predict", files={"file": ("eye.jpg", jpeg_bytes(fundus_like()), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["filename"] == "eye.jpg" and "disclaimer" in body
+    assert body["pred_grade"] in range(5) and body["grade_description"]
+
+
+def test_predict_rejects_non_images(api_client):
+    c, _ = api_client
+    r = c.post("/predict", files={"file": ("x.txt", b"not an image", "text/plain")})
+    assert r.status_code == 415
+
+
+def test_api_key_is_enforced_when_set(api_client, monkeypatch):
+    c, _ = api_client
+    monkeypatch.setenv("API_KEY", "s3cret")
+    files = {"file": ("eye.jpg", jpeg_bytes(fundus_like()), "image/jpeg")}
+    assert c.post("/predict", files=files).status_code == 401
+    assert c.post("/predict", files=files, headers={"X-API-Key": "s3cret"}).status_code == 200
+
+
+def test_cors_allows_lovable_and_blocks_others(api_client):
+    c, _ = api_client
+    pre = {"Access-Control-Request-Method": "POST"}
+    ok = c.options("/predict", headers={"Origin": "https://dr-review.lovable.app", **pre})
+    assert ok.headers.get("access-control-allow-origin") == "https://dr-review.lovable.app"
+    bad = c.options("/predict", headers={"Origin": "https://evil.example.com", **pre})
+    assert "access-control-allow-origin" not in bad.headers
+
+
+def test_predict_storage_reads_and_saves(api_client, monkeypatch):
+    c, main = api_client
+    fake = FakeSupabase()
+    fake.storage.objects["idrid/test/IDRiD_001.jpg"] = jpeg_bytes(fundus_like())
+    fake.table("fundus_images").upsert([{"image_id": "test_IDRiD_001", "pred_grade": None}]).execute()
+    monkeypatch.setattr(main, "get_client", lambda: fake)
+    monkeypatch.setattr(main, "supabase_configured", lambda: True)
+
+    r = c.post("/predict/storage", json={"image_path": "idrid/test/IDRiD_001.jpg",
+                                         "image_id": "test_IDRiD_001", "save": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["saved"] is True
+    row = fake.db["fundus_images"]["test_IDRiD_001"]
+    assert row["pred_grade"] == r.json()["pred_grade"] and row["model_version"]
+    assert c.post("/predict/storage", json={"image_path": "missing.jpg"}).status_code == 404
+    assert c.post("/predict/storage", json={"image_path": "../etc/passwd"}).status_code == 400
+
+
+def test_batch_scorer_writes_back(tiny_model_dir, monkeypatch, capsys):
+    import scripts.score_supabase as sc
+
+    fake = FakeSupabase()
+    rows = []
+    for i in range(3):
+        path = f"idrid/test/IDRiD_00{i}.jpg"
+        fake.storage.objects[path] = jpeg_bytes(fundus_like(i))
+        rows.append({"image_id": f"test_IDRiD_00{i}", "image_path": path, "true_grade": i})
+    fake.table("fundus_images").upsert(rows).execute()
+    monkeypatch.setattr(sc, "get_client", lambda: fake)
+
+    assert sc.main(["--model-dir", str(tiny_model_dir), "--device", "cpu", "--batch-size", "2"]) == 0
+    stored = fake.db["fundus_images"]
+    assert all(r["predicted_at"] and r["probabilities"] for r in stored.values())
+    assert "QWK=" in capsys.readouterr().out
