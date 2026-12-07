@@ -1,0 +1,9 @@
+{
+  "temperature": 4.1748556869954365,
+  "nll_before": 1.5590901713445018,
+  "nll_after": 0.6215777719113232,
+  "ece_before": 0.1770313678164542,
+  "ece_after": 0.0145120117639339,
+  "uncertainty_max_prob": 0.65,
+  "uncertainty_margin": 0.15
+}

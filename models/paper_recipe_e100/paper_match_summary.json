@@ -1,0 +1,31 @@
+{
+  "paper_val_balanced_accuracy": 0.6961,
+  "tolerance_pp": 2.0,
+  "epochs_run": 100,
+  "planned_epochs": 100,
+  "recipe_deviations": {},
+  "selection": {
+    "best_val_balanced_acc": {
+      "epoch": 4,
+      "val_balanced_acc": 0.7087834289639527,
+      "val_acc": 0.7663597385253391,
+      "gap_to_paper_pp": 1.2683428963952692,
+      "within_tolerance": true,
+      "val_macro_f1": 0.6953006536506494,
+      "val_macro_auroc": 0.9281155689084081,
+      "val_qwk": 0.8488880654310367,
+      "val_orig_balanced_acc": 0.5650256228932435
+    },
+    "best_val_acc": {
+      "epoch": 91,
+      "val_balanced_acc": 0.6786190866236093,
+      "val_acc": 0.8011527377521613,
+      "gap_to_paper_pp": -1.7480913376390794,
+      "within_tolerance": true,
+      "val_macro_f1": 0.7105879447133865,
+      "val_macro_auroc": 0.9199948418553664,
+      "val_qwk": 0.8570074126545831,
+      "val_orig_balanced_acc": 0.5206233274933176
+    }
+  }
+}
