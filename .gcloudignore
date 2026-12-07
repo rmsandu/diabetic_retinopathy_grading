@@ -8,8 +8,11 @@
 !/src/
 !/api/
 !/scripts/
-/scripts/*
-!/scripts/image_quality_scan.py
+!/data/
+/data/*
+!/data/splits/
+/data/splits/*
+!/data/splits/idrid/
 !/models/
 /models/*
 !/models/clean_v1_A_ce_512/

@@ -14,6 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     TRANSFORMERS_OFFLINE=1 \
     MODEL_DIR=/app/models/clean_v1_A_ce_512 \
     PYTHONPATH=/app \
+    IMAGE_DIR=/data/images \
     PORT=8080
 
 WORKDIR /app
@@ -24,9 +25,10 @@ COPY requirements-serve.txt .
 RUN pip install -r requirements-serve.txt
 
 # Non-root user; --chown also fixes weights saved with mode 600 (unreadable otherwise).
-RUN useradd --create-home appuser
+RUN useradd --create-home appuser && mkdir -p /data/images && chown appuser /data/images
 COPY src/ src/
-COPY scripts/image_quality_scan.py scripts/
+COPY scripts/ scripts/
+COPY data/splits/idrid/ data/splits/idrid/
 COPY api/ api/
 COPY --chown=appuser:appuser models/clean_v1_A_ce_512/config.json \
      models/clean_v1_A_ce_512/preprocessor_config.json \

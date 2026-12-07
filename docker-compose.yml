@@ -1,0 +1,46 @@
+# Whole backend on one machine: PostgreSQL + API (model inside). Runs the same on the MacBook,
+# a hospital server next to the PACS, or a cloud VM. Nothing leaves the machine.
+#
+#   cp .env.example .env            # then set SECRET_KEY and POSTGRES_PASSWORD
+#   docker compose up -d --build    # API on http://localhost:8080, docs at /docs
+#   docker compose run --rm api python scripts/import_idrid_to_db.py --idrid-dir /idrid --score
+#
+# Needs models/clean_v1_A_ce_512/model.safetensors in this folder at build time (copy it from the 4090).
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dr-local-only}
+      POSTGRES_DB: dr
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"   # local SQL access (psql, DBeaver, pg_dump); not exposed to the network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dr -d dr"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://dr:${POSTGRES_PASSWORD:-dr-local-only}@db:5432/dr
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-1}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:3000,http://localhost:5173}
+    volumes:
+      - images:/data/images
+      - ${IDRID_DIR:-./data/idrid}:/idrid:ro
+    ports:
+      - "8080:8080"
+
+volumes:
+  pgdata:
+  images:
