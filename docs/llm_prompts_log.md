@@ -288,3 +288,11 @@ python3 scripts/log_prompt.py \
 - **Adopted:** Verified every evaluation used all 516 IDRiD images (load_idrid_records reads both folders; all eval_summary.json n_samples=516). IDRiD figures and docs/data_overview.md now report only the 516-image external test set: grade counts 168/25/168/93/62, DME 222/51/243, DR x DME cross-tab on 516, quality flags on 516 (0 flagged), lowest-quality gallery drawn from all 516.
 - **Modified:** Gallery captions keep an a./b. folder prefix because IDRiD file names repeat across its two folders (IDRiD_001 exists in both, different photos).
 - **Discarded:** Per-folder (413/103) IDRiD breakdowns in figures, tables and summary.json.
+
+### Entry 031 — 2026-12-07T19:48:37+01:00
+- **Phase:** Phase 1 - Data Analysis (IDRiD metadata)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `create a csv file for the idrid dataset that has image id, patient id, eye (left/right) and age; since IDRiD is missing those values create synthetic values and keep the mapping and script for reproducibility`
+- **Adopted:** scripts/build_idrid_metadata.py -> data/splits/idrid/idrid_metadata_synthetic_v1.csv + SHA256SUMS (frozen, refuses overwrite, --verify byte-identical rebuild); tests/test_idrid_metadata.py. image_id IDRID-I-0001..0516 (sorted by folder, name; names repeat across folders), patient_id synthetic one per image, age synthetic Normal(55,10) clipped 25-80 seed 42 independent of grade, source_folder/source_image mapping, dr_grade, dme_risk, explicit patient_id_synthetic/age_synthetic flags.
+- **Modified:** Eye is derived from the image instead of synthesised: optic-disc side (image right = right eye) with a macula cross-check; all 516 reviewed on contact sheets, 4 errors (bright exudates taken for the disc) fixed as documented overrides -> 265 left / 251 right. Detector could not be validated on EyePACS labels (62% agreement) because EyePACS mixes inverted and non-inverted photos; IDRiD is one camera, standard orientation.
+- **Discarded:** Random left/right assignment (the image already shows the eye). Random pairing of images into two-eye patients (would invent patient structure that a patient-grouped bootstrap would then trust). Age correlated with grade (would plant a fake signal).
