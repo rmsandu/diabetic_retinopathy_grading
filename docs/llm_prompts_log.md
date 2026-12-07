@@ -305,3 +305,11 @@ python3 scripts/log_prompt.py \
 - **Modified:** Coordinator's `split` column replaced by `source_folder` (all 516 IDRiD images are the external test set). Referable flag kept as argmax grade >= 2 (the validated rule) instead of an untuned P(referable) threshold. Dockerfile uses COPY --chown after the test build showed a mode-600 safetensors file is unreadable by the non-root user. Quality check runs on a <=1100-px copy (3 s -> 1 s per 12 MP upload in the test container).
 - **Discarded:** ONNX conversion (not needed for CPU latency of a single image; deferred). Supabase Edge Function as the default path (direct browser call is simpler for the demo; documented as optional). My own hash-based synthetic eye/age (replaced by the frozen metadata table from entry 031, so the database and the CSV agree). Grad-CAM in the API (parked by request).
 - **Notes:** Not tested against real Supabase/GCP/Lovable or real weights (no access from the cloud container). Measured only in the test container (2 CPUs, random weights): ~7 s startup, ~0.5-0.7 s per 1024-px image, ~620 MB RAM. A random-noise image passes the quality gate.
+
+### Entry 033 — 2026-12-07T20:16:56+01:00
+- **Phase:** Phase 2 - Serving (PR 4 review)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `check PR 4, run tests, solve merge conflicts`
+- **Adopted:** No merge conflicts: the PR head already contains gpu-swin-training (8d62b40), GitHub reports MERGEABLE/CLEAN. Full suite on the PR branch: 104 passed, 1 failed (test_catalog_joins_metadata_and_files). Fixed the cause in scripts/download_data.py load_idrid_records: the train/test split of an image was read from its absolute path, so any path containing 'test' (pytest tmp dirs always do) put every image in the test split and same-named train/test images overwrote each other. Split now comes from the folders below idrid_root. After the fix: 105 passed.
+- **Modified:** Checked the fix on the real data: identical 516 records (ids, paths, grades) as before, so all reported IDRiD metrics are unaffected; the upload catalog joins all 516 metadata rows to the right files.
+- **Discarded:** Changing the test to avoid 'test' in the tmp path (would hide the bug).
