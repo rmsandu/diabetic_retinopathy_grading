@@ -1,0 +1,16 @@
+# Used by `gcloud run deploy --source .` (Cloud Build), gitignore syntax. Without this file gcloud
+# falls back to .gitignore, which excludes models/ and *.safetensors, so the build would miss the
+# weights. Upload only what the Dockerfile needs (~115 MB, mostly model.safetensors).
+/*
+!/Dockerfile
+!/.dockerignore
+!/requirements-serve.txt
+!/src/
+!/api/
+!/scripts/
+/scripts/*
+!/scripts/image_quality_scan.py
+!/models/
+/models/*
+!/models/clean_v1_A_ce_512/
+**/__pycache__/

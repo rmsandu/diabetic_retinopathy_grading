@@ -95,7 +95,10 @@ def load_idrid_records(idrid_root: Path) -> list[dict]:
     fallback_index: dict[str, Path] = {}
     for path in idrid_root.rglob("*"):
         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS and not path.name.startswith("._"):
-            parent_lower = str(path.parent).lower()
+            # Split from the folders below idrid_root only: the absolute path can contain "test"
+            # (e.g. a pytest tmp dir), which would put every image in the test split and let the
+            # train/test images that share a file name overwrite each other.
+            parent_lower = str(path.parent.relative_to(idrid_root)).lower()
             img_split = "test" if "test" in parent_lower else "train"
             image_index[(img_split, path.stem.lower())] = path
             fallback_index[path.stem.lower()] = path
