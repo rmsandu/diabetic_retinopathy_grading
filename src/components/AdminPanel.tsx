@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
-import { supabase } from "@/integrations/supabase/client";
-import { scoreUnscoredCases } from "@/lib/model.functions";
 import {
   computeAgreementSummary,
   type AiScoreRecord,
   type ClinicianGradeRecord,
 } from "@/lib/dr-data";
-import { fetchGroundTruth, parseIdridLabels, type TruthRow } from "@/lib/workbench-data";
+import {
+  fetchGroundTruth,
+  parseIdridLabels,
+  saveGroundTruth,
+  scoreUnscoredCases,
+  uploadCaseImages,
+  type TruthRow,
+} from "@/lib/workbench-data";
 
 interface AdminPanelProps {
   grades: Record<string, ClinicianGradeRecord>;
@@ -23,7 +27,6 @@ export function AdminPanel({ grades, aiScores, onChanged }: AdminPanelProps) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [truth, setTruth] = useState<TruthRow[]>([]);
-  const score = useServerFn(scoreUnscoredCases);
 
   const loadTruth = () => {
     fetchGroundTruth().then(setTruth).catch((e: unknown) => setStatus(String(e)));
@@ -33,23 +36,23 @@ export function AdminPanel({ grades, aiScores, onChanged }: AdminPanelProps) {
   const uploadImages = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setBusy(true);
+    const list = Array.from(files);
     let ok = 0;
-    for (const file of Array.from(files)) {
-      const imageId = file.name.replace(/\.[^.]+$/, "");
-      const path = `idrid/${split}/${file.name}`;
-      setStatus(`Uploading ${file.name} (${ok + 1}/${files.length})…`);
-      const { error } = await supabase.storage.from("fundus-images").upload(path, file, { upsert: true });
-      if (error) {
-        setStatus(`Upload failed for ${file.name}: ${error.message}`);
-        continue;
+    const failed: string[] = [];
+    // Small batches keep each request short and show progress.
+    for (let i = 0; i < list.length; i += 10) {
+      setStatus(`Uploading ${i + 1}-${Math.min(i + 10, list.length)} of ${list.length}…`);
+      try {
+        const res = await uploadCaseImages(list.slice(i, i + 10), split);
+        ok += res.saved;
+        failed.push(...res.failed);
+      } catch (e) {
+        failed.push(...list.slice(i, i + 10).map((f) => f.name));
+        setStatus(e instanceof Error ? e.message : String(e));
       }
-      const { error: rowErr } = await supabase
-        .from("cases")
-        .upsert({ image_id: imageId, dataset: "IDRiD", split, storage_path: path, is_sample: false });
-      if (rowErr) setStatus(`Saving ${imageId} failed: ${rowErr.message}`);
-      else ok += 1;
     }
-    setStatus(`${ok} of ${files.length} images imported.`);
+    if (failed.length) setStatus(`${ok} of ${list.length} images imported. Failed: ${failed.join(", ")}`);
+    else setStatus(`${ok} of ${files.length} images imported.`);
     setBusy(false);
     onChanged();
   };
@@ -59,14 +62,8 @@ export function AdminPanel({ grades, aiScores, onChanged }: AdminPanelProps) {
     setBusy(true);
     try {
       const rows = parseIdridLabels(await file.text());
-      const { data: existing } = await supabase.from("cases").select("image_id");
-      const known = new Set((existing ?? []).map((c) => c.image_id));
-      const matched = rows.filter((r) => known.has(r.imageId));
-      const { error } = await supabase.from("ground_truth").upsert(
-        matched.map((r) => ({ image_id: r.imageId, dr_grade: r.drGrade, dme_risk: r.dmeRisk })),
-      );
-      if (error) throw new Error(error.message);
-      setStatus(`${matched.length} labels saved (${rows.length - matched.length} skipped: image not imported yet).`);
+      const { saved, skipped } = await saveGroundTruth(rows);
+      setStatus(`${saved} labels saved (${skipped} skipped: image not imported yet).`);
       loadTruth();
     } catch (e) {
       setStatus(e instanceof Error ? e.message : String(e));
@@ -79,11 +76,7 @@ export function AdminPanel({ grades, aiScores, onChanged }: AdminPanelProps) {
     let total = 0;
     try {
       for (;;) {
-        const res = await score({ data: { batchSize: 5 } });
-        if (res.error) {
-          setStatus(res.error);
-          break;
-        }
+        const res = await scoreUnscoredCases(5);
         total += res.scored;
         setStatus(`Scored ${total} · ${res.remaining} left${res.failed.length ? ` · failed: ${res.failed.join(", ")}` : ""}`);
         if (res.remaining === 0 || res.scored === 0) break;

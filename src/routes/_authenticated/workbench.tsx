@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AdminPanel } from "@/components/AdminPanel";
-import { supabase } from "@/integrations/supabase/client";
+import { signOut } from "@/lib/api-client";
 import { fetchWorkbench, saveGradeRecord, saveProfile } from "@/lib/workbench-data";
 import { useEffect, useMemo, useState } from "react";
 import { BarChart3, Eye, Microscope, Search } from "lucide-react";
@@ -98,7 +98,7 @@ function WorkbenchPreview() {
   const handleSignOut = async () => {
     await queryClient.cancelQueries();
     queryClient.clear();
-    await supabase.auth.signOut();
+    signOut();
     void navigate({ to: "/auth", replace: true });
   };
 

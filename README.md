@@ -6,6 +6,21 @@ This project was built with [Lovable](https://lovable.dev).
 
 **Live app**: https://retina-review.lovable.app
 
+## Backend: own SQL database (not Lovable Cloud)
+
+Data, login, images and the model now come from the FastAPI + PostgreSQL backend in
+[rmsandu/diabetic_retinopathy_grading](https://github.com/rmsandu/diabetic_retinopathy_grading)
+(`docs/local_stack_guide.md`). It runs on a laptop, a hospital server or the cloud.
+
+```sh
+# backend running on http://localhost:8080 (docker compose up, see the guide)
+bun install
+VITE_API_URL=http://localhost:8080 bunx vite dev --port 5173   # 8080 is taken by the API
+```
+
+Sign in with email + password; the first account created becomes admin. All backend calls go
+through `src/lib/api-client.ts` and `src/lib/workbench-data.ts`.
+
 ## Build with Lovable
 
 Continue developing this project in the [Lovable editor](https://lovable.dev/projects/dd393f57-a7cf-4e9d-b856-5ebaf5eba0a8).
