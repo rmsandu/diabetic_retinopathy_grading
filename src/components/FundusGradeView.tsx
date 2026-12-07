@@ -260,7 +260,7 @@ export function FundusGradeView({
           >
             {cases.map((c) => (
               <option key={c.imageId} value={c.imageId}>
-                {c.imageId} ({c.eye}, age {c.age})
+                {c.imageId}{c.eye !== "unknown" ? ` (${c.eye}` : " ("}{c.age !== null ? `, age ${c.age})` : c.split ? `${c.eye !== "unknown" ? ", " : ""}${c.split})` : ")"}
               </option>
             ))}
           </select>
@@ -271,7 +271,7 @@ export function FundusGradeView({
             Eye: {activeCase.eye}
           </span>
           <span className="rounded-md border border-border bg-secondary px-2.5 py-1 font-mono text-xs text-secondary-foreground">
-            Age: {activeCase.age}
+            Age: {activeCase.age ?? "—"}
           </span>
         </div>
 
@@ -326,7 +326,7 @@ export function FundusGradeView({
                   {activeCase.imageId} · {activeCase.eye} eye
                 </DialogPrimitive.Title>
                 <p className="truncate text-xs text-muted-foreground">
-                  Patient {activeCase.patientId} · Age {activeCase.age}
+                  Patient {activeCase.patientId} · Age {activeCase.age ?? "—"}
                 </p>
               </div>
               <div className="flex shrink-0 gap-2">

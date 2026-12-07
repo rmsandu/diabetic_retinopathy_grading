@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796666657085,
+      "tag": "0000_dr_workbench_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796666715741,
+      "tag": "0001_fundus_storage_policies",
+      "breakpoints": true
+    }
+  ]
+}

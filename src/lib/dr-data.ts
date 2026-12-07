@@ -1,13 +1,14 @@
 export type DRGrade = 0 | 1 | 2 | 3 | 4;
-export type EyeSide = "left" | "right";
+export type EyeSide = "left" | "right" | "unknown";
 export type ImageQuality = "good" | "adequate" | "ungradable";
 
 export interface FundusCase {
   imageId: string;
   patientId: string;
   eye: EyeSide;
-  age: number;
+  age: number | null;
   imageUrl: string;
+  split?: string;
 }
 
 export interface GradeModification {
@@ -78,8 +79,10 @@ export const SAMPLE_CASES: readonly FundusCase[] = [
   { imageId: "1003_right", patientId: "1003", eye: "right", age: 49, imageUrl: "/sample-fundus/1003_right.png" },
 ];
 
-// Blinded AI scores kept separate and only returned via getAiScoreIfUnblinded()
-const BLINDED_AI_SCORES: Record<string, AiScoreRecord> = {
+// Blinded AI scores kept separate and only returned via getAiScoreIfUnblinded().
+// The live app replaces these with scores the database releases (row-level security
+// only returns a score once this clinician has saved a grade for that image).
+let BLINDED_AI_SCORES: Record<string, AiScoreRecord> = {
   "1001_left": { imageId: "1001_left", grade: 0, confidence: 0.91, modelVersion: "custom-dr-v1" },
   "1001_right": { imageId: "1001_right", grade: 1, confidence: 0.84, modelVersion: "custom-dr-v1" },
   "1002_left": { imageId: "1002_left", grade: 2, confidence: 0.88, modelVersion: "custom-dr-v1" },
@@ -87,6 +90,10 @@ const BLINDED_AI_SCORES: Record<string, AiScoreRecord> = {
   "1003_left": { imageId: "1003_left", grade: 1, confidence: 0.79, modelVersion: "custom-dr-v1" },
   "1003_right": { imageId: "1003_right", grade: 4, confidence: 0.93, modelVersion: "custom-dr-v1" },
 };
+
+export function setLoadedAiScores(scores: Record<string, AiScoreRecord>): void {
+  BLINDED_AI_SCORES = { ...scores };
+}
 
 export function isReferable(grade: DRGrade): boolean {
   return grade >= 2;
@@ -328,7 +335,7 @@ export function buildGradesCsv(
     "modification_count",
     "graded_at",
   ];
-  const escape = (v: string | number | boolean) => `"${String(v).replaceAll('"', '""')}"`;
+  const escape = (v: string | number | boolean | null) => `"${String(v ?? "").replaceAll('"', '""')}"`;
   const rows = [header.join(",")];
   for (const c of cases) {
     const g = gradesByImage[c.imageId];

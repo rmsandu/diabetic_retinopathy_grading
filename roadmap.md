@@ -10,3 +10,8 @@
 - [x] Add full-screen fundus viewing with mobile-compatible controls and verify desktop/mobile interactions
 - [x] Add grading form Reset button, Observed lesions Select all / Deselect all controls, and Doctor ID + timestamp audit trail for every saved modification
 - [x] Put image quality before DR grading, lock grading options for ungradable images, and make referable status prominent
+- [x] Lovable Cloud tables, roles, blinding rules, private image storage, Google sign-in
+- [x] Admin import for IDRiD images and label CSV, batch AI scoring, truth metrics
+- [ ] User: upload IDRiD images and grading CSV (admin panel on Dashboard)
+- [ ] User: deploy Swin V2 ONNX model to Cloud Run, then add MODEL_API_URL and MODEL_API_TOKEN
+- [ ] Publish
