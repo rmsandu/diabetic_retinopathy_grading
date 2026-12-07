@@ -330,3 +330,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** RLS rules re-implemented in API code and tested on SQLite and PostgreSQL 16. First account becomes admin (as in the Lovable app), sign-up closable with ALLOW_SIGNUP=0. SQLite fallback for a Mac without Docker.
 - **Discarded:** Self-hosted Supabase (heavier on a 16 GB Mac, still Supabase-shaped). Lovable Cloud edge-function flow (PR 5). Hospital SSO, DICOM import, HTTPS proxy (documented as next steps).
 - **Notes:** Tested with random weights and synthetic images only; real weights, IDRiD files and the Mac are untested.
+
+### Entry 036 — 2026-12-07T23:59:00+01:00
+- **Phase:** Phase 2 - Serving (cloud link for the doctors)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `how can i share this demo with doctors on the day of the demo?` (chose "Cloud link") / `it's a demo, let's use google authentication` / `we don't really need lovable, don't we ? we just use the UI fronted idea` / `maybe something like this as an inspiration?` (slide: Cloud Build -> Artifact Registry -> Cloud Run -> Firestore / Cloud Storage / Secret Manager / Gemini)
+- **Adopted:** One container serves the static React UI at / and the API at /api (frontend built with vite.static.config.ts, SPA mode, via deploy/build_web.sh). Google Identity Services button; the API verifies the ID token (google-auth: signature, expiry, audience, verified email) and issues its own token; ADMIN_EMAILS, optional ALLOWED_EMAILS / ALLOWED_DOMAINS; email + password kept as offline fallback. deploy/gcp_deploy.sh (service account, private bucket mounted into Cloud Run, Cloud SQL Postgres 16, Secret Manager, Artifact Registry, Cloud Build, Cloud Run service + import job), gcp_import.sh, gcp_teardown.sh. docs/cloud_demo_guide.md.
+- **Modified:** The slide's Firestore became Cloud SQL (Raluca wants SQL), Gemini became our own model in the container. When ADMIN_EMAILS is set the "first account is admin" rule is off (a stranger signing in first would otherwise get admin). uvicorn runs with proxy headers so signed image links are https behind Cloud Run.
+- **Discarded:** Lovable hosting and Lovable Cloud. Custom domain (optional; the run.app URL is HTTPS already). Firebase Hosting / separate frontend hosting (one service is simpler).
+- **Notes:** Tested: backend tests incl. mocked Google tokens, one-URL app in headless Chromium (Google button renders, email fallback, workbench, signed images). Not tested: real GCP resources, real Google sign-in, real weights.

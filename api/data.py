@@ -89,8 +89,79 @@ def register(body: Credentials, db: DB) -> dict:
     email = body.email.strip().lower()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status_code=409, detail="An account with this email exists.")
-    first = db.scalar(select(func.count()).select_from(User)) == 0
-    user = create_user(db, email, body.password, "admin" if first else "clinician", body.full_name)
+    user = create_user(db, email, body.password, role_for_new_user(db, email), body.full_name)
+    return {"token": make_token(user.id, user.role), "user": user_json(user)}
+
+
+def admin_emails() -> set[str]:
+    return {e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()}
+
+
+def role_for_new_user(db: Session, email: str) -> str:
+    """ADMIN_EMAILS (comma-separated) are admins. Only when ADMIN_EMAILS is empty does the very
+    first account become admin (otherwise a stranger signing in first would get admin)."""
+    admins = admin_emails()
+    if email in admins:
+        return "admin"
+    if not admins and db.scalar(select(func.count()).select_from(User)) == 0:
+        return "admin"
+    return "clinician"
+
+
+def google_client_id() -> str:
+    return os.environ.get("GOOGLE_CLIENT_ID", "")
+
+
+def email_allowed(email: str) -> bool:
+    """Optional allow-list: ALLOWED_EMAILS and/or ALLOWED_DOMAINS (comma-separated). Empty = anyone."""
+    emails = {e.strip().lower() for e in os.environ.get("ALLOWED_EMAILS", "").split(",") if e.strip()}
+    domains = {d.strip().lower() for d in os.environ.get("ALLOWED_DOMAINS", "").split(",") if d.strip()}
+    if not emails and not domains:
+        return True
+    return email in admin_emails() or email in emails or email.rsplit("@", 1)[-1] in domains
+
+
+def verify_google_credential(credential: str) -> dict:
+    """Verify a Google Identity Services ID token (signature, expiry, audience = our client ID)."""
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    return id_token.verify_oauth2_token(credential, google_requests.Request(), google_client_id())
+
+
+@router.get("/config")
+def public_config() -> dict:
+    """What the sign-in page needs to know (no secrets)."""
+    return {
+        "googleClientId": google_client_id() or None,
+        "passwordSignup": os.environ.get("ALLOW_SIGNUP", "0") == "1",
+    }
+
+
+class GoogleCredential(BaseModel):
+    credential: str = Field(min_length=10, max_length=5000)
+
+
+@router.post("/auth/google")
+def login_google(body: GoogleCredential, db: DB) -> dict:
+    if not google_client_id():
+        raise HTTPException(status_code=503, detail="Google sign-in is not configured on this server.")
+    try:
+        claims = verify_google_credential(body.credential)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Google sign-in could not be verified.") from exc
+    email = str(claims.get("email", "")).lower()
+    if not email or not claims.get("email_verified"):
+        raise HTTPException(status_code=401, detail="Google account has no verified email.")
+    if not email_allowed(email):
+        raise HTTPException(status_code=403, detail=f"{email} is not on the list of demo users.")
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        # Password login stays disabled for Google accounts (random, unknown password).
+        import secrets
+
+        user = create_user(db, email, secrets.token_urlsafe(32), role_for_new_user(db, email),
+                           str(claims.get("name", "")))
     return {"token": make_token(user.id, user.role), "user": user_json(user)}
 
 
