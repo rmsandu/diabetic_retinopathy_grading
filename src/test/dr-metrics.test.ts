@@ -105,6 +105,30 @@ describe("DR grading rules and agreement metrics", () => {
     expect(second.modifications[1]?.timestamp).toBe("2026-12-05T22:15:00.000Z");
   });
 
+  it("saves an ungradable assessment without lesions, referral, or a clinical comment", () => {
+    const saved = recordGradeModification(undefined, {
+      imageId: "1001_left",
+      doctorId: "DR-001",
+      clinicianName: "Dr. Sandu",
+      grade: 4,
+      lesions: ["Neovascularisation"],
+      imageQuality: "ungradable",
+      referable: true,
+      comment: "This should not be saved as a grading comment",
+      timestamp: "2026-12-07T16:50:00.000Z",
+    });
+
+    expect(saved.imageQuality).toBe("ungradable");
+    expect(saved.lesions).toEqual([]);
+    expect(saved.referable).toBe(false);
+    expect(saved.comment).toBe("");
+    expect(saved.modifications[0]?.lesions).toEqual([]);
+    expect(saved.modifications[0]?.referable).toBe(false);
+
+    const csv = buildGradesCsv(SAMPLE_CASES, { "1001_left": saved });
+    expect(csv.split("\n")[1]).toContain('"54","","","ungradable"');
+  });
+
   it("rejects saving a modification without a doctor ID", () => {
     expect(() =>
       recordGradeModification(undefined, {

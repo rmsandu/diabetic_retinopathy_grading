@@ -115,17 +115,20 @@ export function recordGradeModification(
 
   const clinicianName = input.clinicianName.trim() || "Clinician";
   const timestamp = input.timestamp ?? new Date().toISOString();
-  const comment = input.comment.trim();
-  const lesions = [...input.lesions];
+  const ungradable = input.imageQuality === "ungradable";
+  const grade = ungradable ? 0 : input.grade;
+  const comment = ungradable ? "" : input.comment.trim();
+  const lesions = ungradable ? [] : [...input.lesions];
+  const referable = ungradable ? false : input.referable;
 
   const entry: GradeModification = {
     timestamp,
     doctorId,
     clinicianName,
-    grade: input.grade,
+    grade,
     lesions,
     imageQuality: input.imageQuality,
-    referable: input.referable,
+    referable,
     comment,
   };
 
@@ -150,10 +153,10 @@ export function recordGradeModification(
     imageId: input.imageId,
     doctorId,
     clinicianName,
-    grade: input.grade,
+    grade,
     lesions,
     imageQuality: input.imageQuality,
-    referable: input.referable,
+    referable,
     comment,
     gradedAt: timestamp,
     modifications: [...priorHistory, entry],
@@ -339,8 +342,8 @@ export function buildGradesCsv(
         c.patientId,
         c.eye,
         c.age,
-        g.grade,
-        g.referable,
+        g.imageQuality === "ungradable" ? "" : g.grade,
+        g.imageQuality === "ungradable" ? "" : g.referable,
         g.imageQuality,
         g.lesions.join("; "),
         ai ? ai.grade : "",

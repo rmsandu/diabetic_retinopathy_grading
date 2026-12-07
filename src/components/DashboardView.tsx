@@ -24,7 +24,7 @@ export function DashboardView({ cases, gradesByImage, onOpenCase }: DashboardVie
   const pairedRows: Array<{ c: FundusCase; clin: ClinicianGradeRecord; aiGrade: DRGrade; aiConf: number }> = [];
   for (const c of cases) {
     const clin = gradesByImage[c.imageId];
-    if (!clin) continue;
+    if (!clin || clin.imageQuality === "ungradable") continue;
     const ai = getAiScoreIfUnblinded(c.imageId, clin);
     if (ai) {
       pairedRows.push({ c, clin, aiGrade: ai.grade, aiConf: ai.confidence });

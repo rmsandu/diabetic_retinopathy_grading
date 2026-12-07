@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
   EyeOff,
+  ImageOff,
   Maximize,
   RotateCcw,
   ShieldCheck,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
@@ -78,6 +81,7 @@ export function FundusGradeView({
 
   if (!activeCase) return null;
 
+  const isUngradable = imageQuality === "ungradable";
   const revealedAi = getAiScoreIfUnblinded(activeCase.imageId, existing);
   const ungradedNext = cases.find(
     (c) => c.imageId !== activeCase.imageId && !gradesByImage[c.imageId],
@@ -93,11 +97,24 @@ export function FundusGradeView({
   };
 
   const handleGradeChange = (nextGrade: DRGrade) => {
+    if (isUngradable) return;
     setGrade(nextGrade);
     setReferable(isReferable(nextGrade));
   };
 
+  const handleImageQualityChange = (nextQuality: ImageQuality) => {
+    setImageQuality(nextQuality);
+    setSaveError(null);
+    if (nextQuality === "ungradable") {
+      setGrade(0);
+      setLesions([]);
+      setReferable(false);
+      setComment("");
+    }
+  };
+
   const toggleLesion = (item: string) => {
+    if (isUngradable) return;
     setLesions((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]));
   };
 
@@ -412,11 +429,19 @@ export function FundusGradeView({
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
                   <ShieldCheck className="h-4 w-4 text-primary" /> AI Model Score Revealed
                 </span>
-                <AgreementBadge clinicianGrade={existing.grade} aiGrade={revealedAi.grade} />
+                {existing.imageQuality !== "ungradable" && (
+                  <AgreementBadge clinicianGrade={existing.grade} aiGrade={revealedAi.grade} />
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">Your grade:</span>
-                <GradeChip grade={existing.grade} />
+                <span className="font-medium text-foreground">Your assessment:</span>
+                {existing.imageQuality === "ungradable" ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-grade-2 px-2.5 py-0.5 text-xs font-semibold text-grade-foreground">
+                    <ImageOff className="h-3.5 w-3.5" /> Ungradable · no DR grade
+                  </span>
+                ) : (
+                  <GradeChip grade={existing.grade} />
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">AI grade:</span>
@@ -445,113 +470,189 @@ export function FundusGradeView({
           )}
 
           <div className="space-y-4 rounded-xl border border-border bg-card p-4">
-            <h2 className="text-base font-semibold text-foreground">Clinical DR Grading</h2>
-
-            <fieldset className="space-y-1.5">
-              <legend className="mb-1 text-xs font-medium text-muted-foreground">
-                International DR Severity Scale
-              </legend>
-              {DR_GRADES.map((g) => (
-                <label
-                  key={g}
-                  className={`flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-sm transition-colors ${
-                    grade === g
-                      ? "border-primary bg-primary/10 text-foreground"
-                      : "border-border bg-background/40 text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <input
-                      type="radio"
-                      name="dr-grade"
-                      checked={grade === g}
-                      onChange={() => handleGradeChange(g)}
-                      className="accent-primary"
-                    />
-                    <span className="font-mono font-medium">{g}</span>
-                    <span>{DR_LABELS[g]}</span>
-                  </span>
-                  {g >= 2 && <span className="text-[11px] text-muted-foreground">Referable</span>}
-                </label>
-              ))}
-            </fieldset>
-
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Observed lesions ({lesions.length}/{LESION_OPTIONS.length})
-                </p>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setLesions([...LESION_OPTIONS])}
-                    disabled={lesions.length === LESION_OPTIONS.length}
-                    className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
-                  >
-                    Select all
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLesions([])}
-                    disabled={lesions.length === 0}
-                    className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-40"
-                  >
-                    Deselect all
-                  </button>
+            <div className="space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary font-mono text-xs font-bold text-primary-foreground">
+                  1
+                </span>
+                <div>
+                  <h2 className="text-base font-semibold text-foreground">Assess image quality</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Confirm the photograph can be graded before choosing a DR severity.
+                  </p>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {LESION_OPTIONS.map((item) => (
-                  <label
-                    key={item}
-                    className="flex cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-background/40 px-2.5 py-1.5 text-xs text-foreground"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={lesions.includes(item)}
-                      onChange={() => toggleLesion(item)}
-                      className="accent-primary"
-                    />
-                    <span>{item}</span>
-                  </label>
-                ))}
+              <select
+                aria-label="Image quality"
+                value={imageQuality}
+                onChange={(e) => handleImageQualityChange(e.target.value as ImageQuality)}
+                className="w-full rounded-lg border-2 border-primary/50 bg-background px-3 py-2.5 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <option value="good">Good — suitable for grading</option>
+                <option value="adequate">Adequate — suitable for grading</option>
+                <option value="ungradable">Ungradable — grading not possible</option>
+              </select>
+            </div>
+
+            {isUngradable && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-lg border border-grade-2/60 bg-grade-2/10 p-3 text-sm"
+              >
+                <ImageOff className="mt-0.5 h-5 w-5 shrink-0 text-grade-2" />
+                <div>
+                  <p className="font-semibold text-foreground">Ungradable photograph</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    DR grade, lesions, referral, and comments are locked. Change image quality to
+                    unlock them.
+                  </p>
+                </div>
               </div>
-            </div>
+            )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-xs text-muted-foreground">
-                <span>Image quality</span>
-                <select
-                  value={imageQuality}
-                  onChange={(e) => setImageQuality(e.target.value as ImageQuality)}
-                  className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
-                >
-                  <option value="good">Good</option>
-                  <option value="adequate">Adequate</option>
-                  <option value="ungradable">Ungradable</option>
-                </select>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 self-end rounded-md border border-border bg-background/50 px-3 py-2 text-xs text-foreground">
-                <input
-                  type="checkbox"
-                  checked={referable}
-                  onChange={(e) => setReferable(e.target.checked)}
-                  className="accent-primary"
-                />
-                <span>Referable DR (≥ 2)</span>
-              </label>
-            </div>
-
-            <label className="block space-y-1 text-xs text-muted-foreground">
-              <span>Clinical comment</span>
-              <textarea
-                rows={2}
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-                placeholder="Optional notes on macula, vessels, or image artefacts..."
-                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/70"
+            <label
+              aria-live="polite"
+              className={`flex items-center justify-between gap-3 rounded-xl border-2 p-4 transition-colors ${
+                isUngradable
+                  ? "cursor-not-allowed border-border bg-secondary/40 opacity-70"
+                  : referable
+                    ? "cursor-pointer border-grade-3 bg-grade-3/15"
+                    : "cursor-pointer border-grade-0/60 bg-grade-0/10"
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-3">
+                {isUngradable ? (
+                  <ImageOff className="h-8 w-8 shrink-0 text-muted-foreground" />
+                ) : referable ? (
+                  <TriangleAlert className="h-8 w-8 shrink-0 text-grade-3" />
+                ) : (
+                  <CircleCheck className="h-8 w-8 shrink-0 text-grade-0" />
+                )}
+                <span>
+                  <span className="block text-lg font-extrabold uppercase tracking-wide text-foreground">
+                    {isUngradable
+                      ? "Referral not assessed"
+                      : referable
+                        ? "Referable DR"
+                        : "Not referable DR"}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    {isUngradable
+                      ? "No referral decision while the image is ungradable"
+                      : referable
+                        ? "Referral indicated · DR grade 2 or higher"
+                        : "Below the DR grade 2 referral threshold"}
+                  </span>
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                aria-label="Referable DR (grade 2 or higher)"
+                checked={referable}
+                disabled={isUngradable}
+                onChange={(e) => setReferable(e.target.checked)}
+                className="h-5 w-5 shrink-0 accent-primary disabled:cursor-not-allowed"
               />
             </label>
+
+            <fieldset disabled={isUngradable} className="space-y-4 disabled:opacity-50">
+              <legend className="sr-only">Clinical DR grading details</legend>
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-secondary font-mono text-xs font-bold text-secondary-foreground">
+                  2
+                </span>
+                <h2 className="text-base font-semibold text-foreground">Clinical DR Grading</h2>
+              </div>
+
+              <fieldset className="space-y-1.5">
+                <legend className="mb-1 text-xs font-medium text-muted-foreground">
+                  International DR Severity Scale
+                </legend>
+                {DR_GRADES.map((g) => (
+                  <label
+                    key={g}
+                    className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm transition-colors ${
+                      isUngradable
+                        ? "cursor-not-allowed border-border bg-background/40 text-muted-foreground"
+                        : grade === g
+                          ? "cursor-pointer border-primary bg-primary/10 text-foreground"
+                          : "cursor-pointer border-border bg-background/40 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <input
+                        type="radio"
+                        name="dr-grade"
+                        checked={!isUngradable && grade === g}
+                        disabled={isUngradable}
+                        onChange={() => handleGradeChange(g)}
+                        className="accent-primary"
+                      />
+                      <span className="font-mono font-medium">{g}</span>
+                      <span>{DR_LABELS[g]}</span>
+                    </span>
+                    {g >= 2 && <span className="text-[11px] text-muted-foreground">Referable</span>}
+                  </label>
+                ))}
+              </fieldset>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Observed lesions ({lesions.length}/{LESION_OPTIONS.length})
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setLesions([...LESION_OPTIONS])}
+                      disabled={isUngradable || lesions.length === LESION_OPTIONS.length}
+                      className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLesions([])}
+                      disabled={isUngradable || lesions.length === 0}
+                      className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Deselect all
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {LESION_OPTIONS.map((item) => (
+                    <label
+                      key={item}
+                      className={`flex items-center gap-2 rounded-md border border-border/70 bg-background/40 px-2.5 py-1.5 text-xs text-foreground ${
+                        isUngradable ? "cursor-not-allowed" : "cursor-pointer"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={lesions.includes(item)}
+                        disabled={isUngradable}
+                        onChange={() => toggleLesion(item)}
+                        className="accent-primary"
+                      />
+                      <span>{item}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <label className="block space-y-1 text-xs text-muted-foreground">
+                <span>Clinical comment</span>
+                <textarea
+                  rows={2}
+                  value={comment}
+                  disabled={isUngradable}
+                  onChange={(e) => setComment(e.target.value)}
+                  placeholder="Optional notes on macula, vessels, or image artefacts..."
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/70 disabled:cursor-not-allowed"
+                />
+              </label>
+            </fieldset>
 
             {saveError && (
               <p role="alert" className="text-xs font-medium text-destructive">
@@ -573,7 +674,13 @@ export function FundusGradeView({
                 onClick={handleSubmit}
                 className="flex-1 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90"
               >
-                {existing ? "Update grade & comparison" : "Submit grade & reveal AI score"}
+                {isUngradable
+                  ? existing
+                    ? "Update ungradable assessment"
+                    : "Save ungradable assessment"
+                  : existing
+                    ? "Update grade & comparison"
+                    : "Submit grade & reveal AI score"}
               </button>
             </div>
           </div>
@@ -599,7 +706,13 @@ export function FundusGradeView({
                         <span className="font-mono font-medium text-foreground">
                           #{version} · Doctor ID: {mod.doctorId}
                         </span>
-                        <GradeChip grade={mod.grade} />
+                        {mod.imageQuality === "ungradable" ? (
+                          <span className="rounded-full bg-grade-2 px-2.5 py-0.5 font-semibold text-grade-foreground">
+                            Ungradable · no DR grade
+                          </span>
+                        ) : (
+                          <GradeChip grade={mod.grade} />
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
                         <span>{mod.clinicianName}</span>

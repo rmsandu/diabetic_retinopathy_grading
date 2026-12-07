@@ -113,11 +113,27 @@ function WorkbenchPreview() {
         return false;
       if (statusFilter === "graded" && !clin) return false;
       if (statusFilter === "not_graded" && clin) return false;
-      if (clinGradeFilter !== "all" && (!clin || clin.grade !== clinGradeFilter)) return false;
+      if (
+        clinGradeFilter !== "all" &&
+        (!clin || clin.imageQuality === "ungradable" || clin.grade !== clinGradeFilter)
+      )
+        return false;
       // AI filters strictly apply only after clinician has graded the image
-      if (aiGradeFilter !== "all" && (!clin || !ai || ai.grade !== aiGradeFilter)) return false;
-      if (agreementFilter === "agree" && (!clin || !ai || clin.grade !== ai.grade)) return false;
-      if (agreementFilter === "disagree" && (!clin || !ai || clin.grade === ai.grade)) return false;
+      if (
+        aiGradeFilter !== "all" &&
+        (!clin || clin.imageQuality === "ungradable" || !ai || ai.grade !== aiGradeFilter)
+      )
+        return false;
+      if (
+        agreementFilter === "agree" &&
+        (!clin || clin.imageQuality === "ungradable" || !ai || clin.grade !== ai.grade)
+      )
+        return false;
+      if (
+        agreementFilter === "disagree" &&
+        (!clin || clin.imageQuality === "ungradable" || !ai || clin.grade === ai.grade)
+      )
+        return false;
       return true;
     });
   }, [
@@ -403,7 +419,13 @@ function WorkbenchPreview() {
                       const clin = gradesByImage[c.imageId];
                       const ai = getAiScoreIfUnblinded(c.imageId, clin);
                       const agreement =
-                        clin && ai ? (clin.grade === ai.grade ? "Agree" : "Disagree") : "—";
+                        clin?.imageQuality === "ungradable"
+                          ? "Not assessed"
+                          : clin && ai
+                            ? clin.grade === ai.grade
+                              ? "Agree"
+                              : "Disagree"
+                            : "—";
                       return (
                         <tr key={c.imageId} className="hover:bg-secondary/35">
                           <td className="px-4 py-3 font-mono font-medium">{c.imageId}</td>
@@ -420,11 +442,25 @@ function WorkbenchPreview() {
                                   : "bg-secondary text-muted-foreground"
                               }`}
                             >
-                              {clin ? "Graded" : "Not graded"}
+                              {clin
+                                ? clin.imageQuality === "ungradable"
+                                  ? "Ungradable"
+                                  : "Graded"
+                                : "Not graded"}
                             </span>
                           </td>
                           <td className="px-4 py-3">
-                            {clin ? <GradeChip grade={clin.grade} /> : "—"}
+                            {clin ? (
+                              clin.imageQuality === "ungradable" ? (
+                                <span className="text-xs font-medium text-grade-2">
+                                  Ungradable · no DR grade
+                                </span>
+                              ) : (
+                                <GradeChip grade={clin.grade} />
+                              )
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             {clin && ai ? (

@@ -9,3 +9,4 @@
 
 - [x] Add full-screen fundus viewing with mobile-compatible controls and verify desktop/mobile interactions
 - [x] Add grading form Reset button, Observed lesions Select all / Deselect all controls, and Doctor ID + timestamp audit trail for every saved modification
+- [x] Put image quality before DR grading, lock grading options for ungradable images, and make referable status prominent
