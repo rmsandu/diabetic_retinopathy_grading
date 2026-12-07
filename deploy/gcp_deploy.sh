@@ -9,7 +9,7 @@
 #
 # Safe to re-run: existing resources are reused; each run builds and deploys a new revision.
 # Before the first run: build the web UI into ./web (deploy/build_web.sh) and create the Google
-# OAuth client (docs/cloud_demo_guide.md, step 1).
+# OAuth client (docs/serving_guide.md, step 2).
 #
 #   PROJECT_ID=my-project GOOGLE_CLIENT_ID=xxx.apps.googleusercontent.com \
 #   ADMIN_EMAILS=you@gmail.com bash deploy/gcp_deploy.sh

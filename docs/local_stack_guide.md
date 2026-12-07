@@ -8,7 +8,7 @@ any SQL client works), the API and the model run in **one FastAPI service**, and
 |---|---|
 | MacBook (demo + fallback) | `docker compose up` (Postgres + API), or no Docker at all with SQLite |
 | Hospital server next to the PACS | the same `docker compose up`; nothing leaves the machine |
-| Cloud (link for the doctors) | the same container on Cloud Run + Cloud SQL, Google sign-in: `docs/cloud_demo_guide.md` |
+| Cloud (link for the doctors) | the same container on Cloud Run + Cloud SQL, Google sign-in: `docs/serving_guide.md` |
 
 ```
  Browser ──► one URL (http://localhost:8080 or the Cloud Run URL)
@@ -96,7 +96,7 @@ Same as section 1 on a Linux server. Things to change for real patient data, not
 
 ## 4. Cloud (link for the doctors)
 
-See `docs/cloud_demo_guide.md`: the same container on Cloud Run, Cloud SQL for PostgreSQL, images
+See `docs/serving_guide.md`: the same container on Cloud Run, Cloud SQL for PostgreSQL, images
 in a Cloud Storage bucket, secrets in Secret Manager, Google sign-in. Three scripts in `deploy/`.
 
 ## 5. What was tested (cloud container, 7 Dec)

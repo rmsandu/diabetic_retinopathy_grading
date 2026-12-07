@@ -30,7 +30,3 @@ wandb/
 
 # Per-image quality measures (4.9 MB, rebuilt in ~1 min by scripts/image_quality_scan.py)
 reports/data_overview/image_quality.csv.gz
-
-# Built frontend (deploy/build_web.sh copies retina-review's static build here)
-web/*
-!web/.gitkeep
