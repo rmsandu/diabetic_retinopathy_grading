@@ -42,14 +42,14 @@ def env(tmp_path, tiny_model_dir, monkeypatch):  # noqa: F811
 
 
 def signup(client, email, password="correct-horse"):
-    r = client.post("/auth/register", json={"email": email, "password": password})
+    r = client.post("/api/auth/register", json={"email": email, "password": password})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['token']}"}, r.json()["user"]
 
 
 def seed_cases(client, admin_h, n=3):
     files = [("files", (f"IDRiD_00{i}.jpg", jpeg_bytes(fundus_like(i)), "image/jpeg")) for i in range(n)]
-    r = client.post("/admin/images", headers=admin_h, files=files, data={"split": "test"})
+    r = client.post("/api/admin/images", headers=admin_h, files=files, data={"split": "test"})
     assert r.status_code == 200 and r.json()["saved"] == n, r.text
 
 
@@ -62,18 +62,18 @@ def test_first_signup_is_admin_then_clinicians(env):
     _, admin = signup(c, "admin@example.org")
     _, doc = signup(c, "doc@example.org")
     assert admin["role"] == "admin" and doc["role"] == "clinician"
-    assert c.post("/auth/register", json={"email": "doc@example.org", "password": "xxxxxxxx"}).status_code == 409
+    assert c.post("/api/auth/register", json={"email": "doc@example.org", "password": "xxxxxxxx"}).status_code == 409
 
 
 def test_login_and_wrong_password(env, monkeypatch):
     c, _ = env
     signup(c, "a@example.org")
-    assert c.post("/auth/login", json={"email": "a@example.org", "password": "correct-horse"}).status_code == 200
-    assert c.post("/auth/login", json={"email": "a@example.org", "password": "wrong-pass"}).status_code == 401
-    assert c.get("/workbench").status_code == 401
-    assert c.get("/workbench", headers={"Authorization": "Bearer garbage"}).status_code == 401
+    assert c.post("/api/auth/login", json={"email": "a@example.org", "password": "correct-horse"}).status_code == 200
+    assert c.post("/api/auth/login", json={"email": "a@example.org", "password": "wrong-pass"}).status_code == 401
+    assert c.get("/api/workbench").status_code == 401
+    assert c.get("/api/workbench", headers={"Authorization": "Bearer garbage"}).status_code == 401
     monkeypatch.setenv("ALLOW_SIGNUP", "0")
-    assert c.post("/auth/register", json={"email": "b@example.org", "password": "xxxxxxxx"}).status_code == 403
+    assert c.post("/api/auth/register", json={"email": "b@example.org", "password": "xxxxxxxx"}).status_code == 403
 
 
 def test_blinding_history_and_admin_rules(env):
@@ -83,22 +83,22 @@ def test_blinding_history_and_admin_rules(env):
     seed_cases(c, admin_h)
 
     # clinicians cannot use admin routes
-    assert c.post("/admin/score", headers=doc_h, json={"batchSize": 5}).status_code == 403
-    assert c.get("/ground-truth", headers=doc_h).status_code == 403
+    assert c.post("/api/admin/score", headers=doc_h, json={"batchSize": 5}).status_code == 403
+    assert c.get("/api/ground-truth", headers=doc_h).status_code == 403
 
-    r = c.post("/admin/score", headers=admin_h, json={"batchSize": 2})
+    r = c.post("/api/admin/score", headers=admin_h, json={"batchSize": 2})
     assert r.json() == {"scored": 2, "remaining": 1, "failed": []}
-    assert c.post("/admin/score", headers=admin_h, json={"batchSize": 5}).json()["remaining"] == 0
+    assert c.post("/api/admin/score", headers=admin_h, json={"batchSize": 5}).json()["remaining"] == 0
 
-    wb = c.get("/workbench", headers=doc_h).json()
+    wb = c.get("/api/workbench", headers=doc_h).json()
     assert len(wb["cases"]) == 3 and wb["isAdmin"] is False
     assert wb["aiScores"] == {}  # blinded: no own grade yet
-    assert len(c.get("/workbench", headers=admin_h).json()["aiScores"]) == 3
+    assert len(c.get("/api/workbench", headers=admin_h).json()["aiScores"]) == 3
 
-    assert c.put("/grades/IDRiD_001", headers=doc_h, json=GRADE).status_code == 200
-    assert c.put("/grades/IDRiD_001", headers=doc_h,
+    assert c.put("/api/grades/IDRiD_001", headers=doc_h, json=GRADE).status_code == 200
+    assert c.put("/api/grades/IDRiD_001", headers=doc_h,
                  json=GRADE | {"grade": 3, "comment": "changed my mind"}).status_code == 200
-    wb = c.get("/workbench", headers=doc_h).json()
+    wb = c.get("/api/workbench", headers=doc_h).json()
     assert set(wb["aiScores"]) == {"IDRiD_001"}  # revealed only for the graded image
     g = wb["grades"]["IDRiD_001"]
     assert g["grade"] == 3 and [m["grade"] for m in g["modifications"]] == [2, 3]
@@ -106,21 +106,21 @@ def test_blinding_history_and_admin_rules(env):
     assert 0 <= s["grade"] <= 4 and s["modelVersion"] and abs(sum(s["probabilities"].values()) - 1) < 1e-6
 
     # the admin does not see the clinician's grades as their own
-    assert c.get("/workbench", headers=admin_h).json()["grades"] == {}
-    assert c.put("/grades/NOPE", headers=doc_h, json=GRADE).status_code == 404
+    assert c.get("/api/workbench", headers=admin_h).json()["grades"] == {}
+    assert c.put("/api/grades/NOPE", headers=doc_h, json=GRADE).status_code == 404
 
-    r = c.put("/ground-truth", headers=admin_h,
+    r = c.put("/api/ground-truth", headers=admin_h,
               json=[{"imageId": "IDRiD_001", "drGrade": 2, "dmeRisk": 1}, {"imageId": "X", "drGrade": 0}])
     assert r.json() == {"saved": 1, "skipped": 1}
-    assert c.get("/ground-truth", headers=admin_h).json()[0]["drGrade"] == 2
+    assert c.get("/api/ground-truth", headers=admin_h).json()[0]["drGrade"] == 2
 
 
 def test_ungradable_grade_is_stored_without_grade(env):
     c, _ = env
     admin_h, _ = signup(c, "admin@example.org")
     seed_cases(c, admin_h, n=1)
-    c.put("/grades/IDRiD_000", headers=admin_h, json=GRADE | {"imageQuality": "ungradable"})
-    g = c.get("/workbench", headers=admin_h).json()["grades"]["IDRiD_000"]
+    c.put("/api/grades/IDRiD_000", headers=admin_h, json=GRADE | {"imageQuality": "ungradable"})
+    g = c.get("/api/workbench", headers=admin_h).json()["grades"]["IDRiD_000"]
     assert g["imageQuality"] == "ungradable" and g["referable"] is False
 
 
@@ -128,18 +128,18 @@ def test_signed_image_urls(env):
     c, _ = env
     admin_h, _ = signup(c, "admin@example.org")
     seed_cases(c, admin_h, n=1)
-    url = c.get("/workbench", headers=admin_h).json()["cases"][0]["imageUrl"]
+    url = c.get("/api/workbench", headers=admin_h).json()["cases"][0]["imageUrl"]
     path = url.split("://", 1)[1].split("/", 1)[1]
     r = c.get("/" + path)
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     assert c.get("/" + path.replace("sig=", "sig=0")).status_code == 403
-    assert c.get("/images/IDRiD_000?exp=1&sig=abc").status_code == 403
+    assert c.get("/api/images/IDRiD_000?exp=1&sig=abc").status_code == 403
 
 
 def test_upload_rejects_non_images(env):
     c, _ = env
     admin_h, _ = signup(c, "admin@example.org")
-    r = c.post("/admin/images", headers=admin_h,
+    r = c.post("/api/admin/images", headers=admin_h,
                files=[("files", ("x.jpg", b"not an image", "image/jpeg")), ("files", ("y.txt", b"t", "text/plain"))])
     assert r.json() == {"saved": 0, "failed": ["x.jpg", "y.txt"]}
 
@@ -164,14 +164,77 @@ def test_import_script_loads_cases_truth_and_scores(env, tiny_model_dir, capsys)
     assert rc == 0
     assert "QWK" in capsys.readouterr().out
     admin_h, _ = signup(c, "admin@example.org")
-    wb = c.get("/workbench", headers=admin_h).json()
+    wb = c.get("/api/workbench", headers=admin_h).json()
     ids = {x["imageId"] for x in wb["cases"]}
     assert len(ids) == 5 and set(wb["aiScores"]) == ids
     case = next(x for x in wb["cases"] if x["imageId"] == "IDRID-I-0005")
     assert case["patientIdSynthetic"] is True and case["eye"] in ("left", "right")
-    assert len(c.get("/ground-truth", headers=admin_h).json()) == 5
+    assert len(c.get("/api/ground-truth", headers=admin_h).json()) == 5
     assert (tmp / "images/idrid/IDRID-I-0005.jpg").exists()
     # re-running is an upsert, not a duplicate
     assert imp.main(["--idrid-dir", str(tmp / "idrid"), "--metadata-csv", str(tmp / "meta.csv"),
                      "--max-side", "256"]) == 0
-    assert len(c.get("/workbench", headers=admin_h).json()["cases"]) == 5
+    assert len(c.get("/api/workbench", headers=admin_h).json()["cases"]) == 5
+
+
+def test_google_login_creates_users_with_roles(env, monkeypatch):
+    c, _ = env
+    import api.data as data
+
+    assert c.post("/api/auth/google", json={"credential": "x" * 20}).status_code == 503
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "cid.apps.googleusercontent.com")
+    monkeypatch.setenv("ADMIN_EMAILS", "boss@example.org")
+    assert c.get("/api/config").json()["googleClientId"] == "cid.apps.googleusercontent.com"
+
+    claims = {"doc@example.org": {"email": "doc@example.org", "email_verified": True, "name": "Dr Doc"},
+              "boss@example.org": {"email": "boss@example.org", "email_verified": True, "name": "Boss"},
+              "unverified@example.org": {"email": "unverified@example.org", "email_verified": False}}
+
+    def fake_verify(cred):
+        if cred not in claims:
+            raise ValueError("bad token")
+        return claims[cred]
+
+    monkeypatch.setattr(data, "verify_google_credential", fake_verify)
+    # With ADMIN_EMAILS set, the first account is NOT admin (a stranger could sign in first).
+    first = c.post("/api/auth/register", json={"email": "first@example.org", "password": "long-password-1"})
+    assert first.json()["user"]["role"] == "clinician"
+    r = c.post("/api/auth/google", json={"credential": "doc@example.org"})
+    assert r.status_code == 200 and r.json()["user"]["role"] == "clinician"
+    assert r.json()["user"]["fullName"] == "Dr Doc"
+    assert c.post("/api/auth/google", json={"credential": "boss@example.org"}).json()["user"]["role"] == "admin"
+    # same Google account again -> same user, no duplicate
+    again = c.post("/api/auth/google", json={"credential": "doc@example.org"}).json()["user"]
+    assert again["id"] == r.json()["user"]["id"]
+    assert c.post("/api/auth/google", json={"credential": "unverified@example.org"}).status_code == 401
+    assert c.post("/api/auth/google", json={"credential": "forged-token-xx"}).status_code == 401
+    monkeypatch.setenv("ALLOWED_DOMAINS", "hospital.ch")
+    assert c.post("/api/auth/google", json={"credential": "doc@example.org"}).status_code == 403
+    assert c.post("/api/auth/google", json={"credential": "boss@example.org"}).status_code == 200  # admins always
+
+
+def test_web_ui_is_served_with_spa_fallback(tmp_path, tiny_model_dir, monkeypatch):  # noqa: F811
+    import importlib
+
+    from fastapi.testclient import TestClient
+
+    web = tmp_path / "web"
+    (web / "assets").mkdir(parents=True)
+    (web / "_shell.html").write_text("<html>shell</html>")
+    (web / "assets" / "app.js").write_text("console.log(1)")
+    monkeypatch.setenv("WEB_DIR", str(web))
+    monkeypatch.setenv("MODEL_DIR", str(tiny_model_dir))
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'w.db'}")
+    import api.main as main
+
+    main = importlib.reload(main)
+    try:
+        with TestClient(main.app) as c:
+            assert c.get("/workbench").text == "<html>shell</html>"  # frontend route
+            assert c.get("/assets/app.js").text == "console.log(1)"
+            assert c.get("/../etc/passwd").text == "<html>shell</html>"
+            assert c.get("/api/workbench").status_code == 401  # API still wins
+            assert c.get("/health").json()["status"] == "ok"
+    finally:
+        monkeypatch.delenv("WEB_DIR")
+        importlib.reload(main)

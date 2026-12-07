@@ -59,7 +59,7 @@ def _image_sig(image_id: str, exp: int) -> str:
 def signed_image_path(image_id: str, seconds: int = IMAGE_URL_SECONDS) -> str:
     """Relative URL an <img> tag can load without an auth header (like Supabase signed URLs)."""
     exp = int(time.time()) + seconds
-    return f"/images/{image_id}?exp={exp}&sig={_image_sig(image_id, exp)}"
+    return f"/api/images/{image_id}?exp={exp}&sig={_image_sig(image_id, exp)}"
 
 
 def check_image_sig(image_id: str, exp: int, sig: str) -> bool:

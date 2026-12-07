@@ -33,6 +33,10 @@ services:
       DATABASE_URL: postgresql+psycopg://dr:${POSTGRES_PASSWORD:-dr-local-only}@db:5432/dr
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-1}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
+      ALLOWED_DOMAINS: ${ALLOWED_DOMAINS:-}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080,http://localhost:3000,http://localhost:5173}
     volumes:

@@ -4,6 +4,7 @@
 !requirements-serve.txt
 !src/
 !api/
+!web/
 !scripts/
 !data/splits/idrid/
 !models/clean_v1_A_ce_512/config.json

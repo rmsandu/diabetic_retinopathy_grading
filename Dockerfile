@@ -30,6 +30,8 @@ COPY src/ src/
 COPY scripts/ scripts/
 COPY data/splits/idrid/ data/splits/idrid/
 COPY api/ api/
+# Built React UI (deploy/build_web.sh). Empty folder = API only.
+COPY web/ web/
 COPY --chown=appuser:appuser models/clean_v1_A_ce_512/config.json \
      models/clean_v1_A_ce_512/preprocessor_config.json \
      models/clean_v1_A_ce_512/calibration.json \
@@ -39,4 +41,4 @@ COPY --chown=appuser:appuser models/clean_v1_A_ce_512/config.json \
 USER appuser
 
 # One worker: the model is loaded once per process; Cloud Run scales with instances instead.
-CMD ["sh", "-c", "exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT} --workers 1"]
+CMD ["sh", "-c", "exec uvicorn api.main:app --host 0.0.0.0 --port ${PORT} --workers 1 --proxy-headers --forwarded-allow-ips '*'"]

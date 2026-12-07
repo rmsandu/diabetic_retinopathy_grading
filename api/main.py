@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -63,7 +64,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="DR grading API", version="0.2.0", lifespan=lifespan)
-app.include_router(data_router)
+app.include_router(data_router, prefix="/api")
 _origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
@@ -151,3 +152,20 @@ def predict_storage(req: StorageRequest) -> dict:
         write_prediction(client, req.image_id, pred)
         saved = True
     return respond(pred, image_path=req.image_path, image_id=req.image_id, saved=saved)
+
+
+# ---------- web UI (optional) --------------------------------------------------------------------
+# If WEB_DIR holds the built frontend (retina-review, SPA build: _shell.html + assets/), serve it
+# from this same service, so the whole app is one URL. Registered last: API routes win.
+WEB_DIR = Path(os.environ.get("WEB_DIR", "web"))
+if (WEB_DIR / "_shell.html").is_file():
+    from fastapi.responses import FileResponse
+
+    _web_root = WEB_DIR.resolve()
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def web(path: str):
+        target = (_web_root / path).resolve()
+        if path and _web_root in target.parents and target.is_file():
+            return FileResponse(target)
+        return FileResponse(_web_root / "_shell.html", headers={"Cache-Control": "no-cache"})
