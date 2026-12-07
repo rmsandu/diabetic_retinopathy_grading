@@ -18,17 +18,17 @@ import {
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "DR Grading Workbench — ODIR-5K Blinded Clinical Preview" },
+      { title: "DR Grading Workbench — IDRiD Blinded Clinical Preview" },
       {
         name: "description",
         content:
-          "Interactive preview of the Streamlit diabetic retinopathy grading workbench: ODIR-5K table, fundus viewer, blinded AI reveal, and agreement dashboard.",
+          "Clinical preview for an IDRiD diabetic retinopathy grading workbench, currently using synthetic sample cases with a fundus viewer and blinded AI comparison.",
       },
-      { property: "og:title", content: "DR Grading Workbench — Clinical Preview" },
+      { property: "og:title", content: "DR Grading Workbench — IDRiD Clinical Preview" },
       {
         property: "og:description",
         content:
-          "Visualize ODIR-5K retinal fundus photos, grade DR severity 0–4, and compare against a blinded AI model.",
+          "IDRiD clinical grading preview with synthetic sample cases, DR severity assessment, and blinded sample AI scores.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -166,6 +166,12 @@ function WorkbenchPreview() {
           <h1 className="text-lg font-bold tracking-tight text-sidebar-foreground">
             DR Grading Workbench
           </h1>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Test dataset: IDRiD · Not loaded
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Synthetic sample images, metadata, and AI scores
+          </p>
         </div>
 
         <nav className="mb-5 grid grid-cols-3 gap-1.5 lg:grid-cols-1" aria-label="Workbench pages">
@@ -358,11 +364,10 @@ function WorkbenchPreview() {
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                   <h2 className="text-2xl font-bold tracking-tight text-foreground">
-                    ODIR-5K Fundus Case List
+                    IDRiD Fundus Case List
                   </h2>
                   <p className="text-sm text-muted-foreground">
-                    Interactive preview of your downloadable Streamlit workbench · AI grades stay
-                    blinded until you submit your own grade.
+                    Synthetic sample cases · Real IDRiD test images and labels are not yet loaded.
                   </p>
                 </div>
                 <button

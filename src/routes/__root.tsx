@@ -84,12 +84,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "DR Grading Workbench — Clinical Retinopathy Preview" },
       {
         name: "description",
-        content: "Clinical workbench for viewing ODIR-5K fundus photos, grading diabetic retinopathy, and comparing against blinded AI scores.",
+        content: "Clinical preview for an IDRiD fundus grading workbench, currently using synthetic sample images and blinded sample AI scores.",
       },
       { property: "og:title", content: "DR Grading Workbench" },
       {
         property: "og:description",
-        content: "Blinded diabetic retinopathy grading workbench with fundus viewer, ODIR-5K filters, and clinician-vs-AI agreement metrics.",
+        content: "IDRiD diabetic retinopathy workbench preview with synthetic sample cases, a fundus viewer, and clinician-vs-AI agreement metrics.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
