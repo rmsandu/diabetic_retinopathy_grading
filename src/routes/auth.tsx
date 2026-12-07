@@ -6,9 +6,9 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/auth")({
   head: () => ({
     meta: [
-      { title: "Sign in — DR Grading Workbench" },
+      { title: "Sign in — AI Assisted Workflow for Retina Diseases" },
       { name: "description", content: "Clinician sign-in for the blinded IDRiD diabetic retinopathy grading workbench." },
-      { property: "og:title", content: "Sign in — DR Grading Workbench" },
+      { property: "og:title", content: "Sign in — AI Assisted Workflow for Retina Diseases" },
       { property: "og:description", content: "Clinician sign-in for blinded DR grading." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -46,7 +46,7 @@ function AuthPage() {
       <div className="w-full max-w-sm space-y-6 rounded-2xl border border-border bg-card p-8 text-center">
         <div>
           <p className="text-[11px] font-medium uppercase tracking-wider text-primary">IDRiD · Blinded grading</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">DR Grading Workbench</h1>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">AI Assisted Workflow for Retina Diseases</h1>
           <p className="mt-2 text-sm text-muted-foreground">Sign in to grade fundus images. AI scores stay hidden until you save your own grade.</p>
         </div>
         <button

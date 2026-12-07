@@ -82,12 +82,12 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "DR Grading Workbench — Clinical Retinopathy Preview" },
+      { title: "AI Assisted Workflow for Retina Diseases — Clinical Retinopathy Preview" },
       {
         name: "description",
         content: "Clinical preview for an IDRiD fundus grading workbench, currently using synthetic sample images and blinded sample AI scores.",
       },
-      { property: "og:title", content: "DR Grading Workbench" },
+      { property: "og:title", content: "AI Assisted Workflow for Retina Diseases" },
       {
         property: "og:description",
         content: "IDRiD diabetic retinopathy workbench preview with synthetic sample cases, a fundus viewer, and clinician-vs-AI agreement metrics.",

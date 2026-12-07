@@ -22,13 +22,13 @@ import {
 export const Route = createFileRoute("/_authenticated/workbench")({
   head: () => ({
     meta: [
-      { title: "DR Grading Workbench — IDRiD Blinded Grading" },
+      { title: "AI Assisted Workflow for Retina Diseases — IDRiD Blinded Grading" },
       {
         name: "description",
         content:
           "Clinical preview for an IDRiD diabetic retinopathy grading workbench, currently using synthetic sample cases with a fundus viewer and blinded AI comparison.",
       },
-      { property: "og:title", content: "DR Grading Workbench — IDRiD Clinical Preview" },
+      { property: "og:title", content: "AI Assisted Workflow for Retina Diseases — IDRiD Clinical Preview" },
       {
         property: "og:description",
         content:
@@ -166,7 +166,7 @@ function WorkbenchPreview() {
             IDRiD · Blinded grading
           </p>
           <h1 className="text-lg font-bold tracking-tight text-sidebar-foreground">
-            DR Grading Workbench
+            AI Assisted Workflow for Retina Diseases
           </h1>
           <p className="mt-2 text-xs text-muted-foreground">
             Test dataset: IDRiD
