@@ -1,245 +1,221 @@
-# Serving guide: IDRiD in Supabase, model API on Cloud Run, Lovable UI
+# Serving guide: deploy the workbench on Google Cloud from the 4090
 
-This is the end-to-end path from images to a grade on screen. Everything here was tested in a
-cloud container with a **random-weights** copy of the model and a **fake Supabase client**
-(`tests/test_serving.py`, plus a Docker build and run). Nothing has touched your real Supabase,
-GCP or Lovable yet: the steps below are the ones you run yourself.
-
-## 1. The picture
-
-```mermaid
-flowchart LR
-    subgraph GPU["4090 (has data/idrid + model.safetensors)"]
-        U["upload_idrid_to_supabase.py<br/>resize to 1024 px + metadata CSV"]
-        S["score_supabase.py<br/>grades all 516, writes back"]
-        B["docker build / gcloud run deploy"]
-    end
-    subgraph SB["Supabase"]
-        ST[("Storage bucket<br/>fundus-images")]
-        DB[("Postgres<br/>fundus_images, reviews")]
-    end
-    subgraph GCP["Google Cloud Run (CPU)"]
-        API["FastAPI<br/>/predict, /predict/storage"]
-    end
-    L["Lovable UI<br/>list, filter, accept/override"]
-
-    U -->|images| ST
-    U -->|rows| DB
-    S -->|predictions| DB
-    B -->|container with weights| API
-    L -->|read rows, write reviews<br/>anon key| DB
-    L -->|show images| ST
-    L -->|new image or re-score| API
-    API -->|read image| ST
-    API -->|optional write-back| DB
-```
+Result: one HTTPS link (Cloud Run) where doctors click "Sign in with Google" and grade IDRiD
+images, blinded to the AI score until they save their own grade. Everything runs from **the 4090**,
+because that is where the trained model (`models/clean_v1_A_ce_512/model.safetensors`) and the
+IDRiD download (`data/idrid/`) live.
 
 ```
-Demo flow for one image
-  Lovable list (rows from Postgres, already scored) -> click image
-     -> shows stored grade + probabilities + quality
-     -> "Re-run model" button -> POST /predict/storage -> fresh result (+ saved if asked)
-     -> doctor clicks Accept or Override + comment -> INSERT into reviews (timestamp automatic)
+SHIP  4090: gcloud builds submit --> Cloud Build --> Artifact Registry --> Cloud Run
+RUN   browser --HTTPS--> Cloud Run "dr-workbench" (web UI + FastAPI + model, own service account)
+                           |--> Cloud SQL for PostgreSQL 16   cases, grades, edit history, AI scores
+                           |--> Cloud Storage bucket          fundus images (mounted at /data/images)
+                           |--> Secret Manager                database URL, token signing key
+                           '--> Google sign-in                ID token verified by the API
 ```
 
-**Why predictions are stored, not only computed live:** the brief asks to filter the list by two
-or more criteria. Filtering by predicted grade (or "referable", or "uncertain") is one SQL query
-if the grade is a column. The API is still there for live scoring of a new upload.
+What the 4090 does **not** need: Docker (Cloud Build builds the image in Google Cloud), bun or the
+`retina-review` repo (the built web UI is committed in `web/`), a GPU for the cloud part
+(the cloud runs on CPU; the GPU is only used for the optional local check in step 3).
 
-## 2. Your question: does this run on the 4090?
+Status (7 Dec): tested with random weights, synthetic images and a mocked Google token. Not yet
+run against a real Google Cloud project, a real Google sign-in or the real weights.
 
-Yes, for the steps that need the weights. `model.safetensors` is git-ignored (`*.safetensors` in
-`.gitignore`), so it lives only on the 4090 under `models/clean_v1_A_ce_512/`. Anything that loads
-the model or bakes it into a container runs there, or wherever you copy that folder.
+---
 
-| Step | Where | Why |
+## Step 0. Merge PR 6 and update the 4090
+
+PR 6 (`claude/own-sql-backend`) targets the **gpu-swin-training** branch (not main).
+After merging it on GitHub, on the 4090:
+
+```bash
+cd <your repo folder on the 4090>
+git checkout gpu-swin-training
+git pull
+ls models/clean_v1_A_ce_512/model.safetensors   # must exist (~110 MB)
+ls data/idrid                                    # the IDRiD "B. Disease Grading" download
+ls web/_shell.html                               # the built web UI (comes with the merge)
+```
+
+If `data/idrid` is somewhere else, pass that path in steps 3 and 7.
+
+## Step 1. Install and log in to the gcloud CLI (once)
+
+Install the Google Cloud CLI: https://cloud.google.com/sdk/docs/install (Linux: the
+"Debian/Ubuntu" or "Linux" tarball instructions; on Windows use it inside WSL, where the repo is).
+
+If the 4090 has no browser (you reach it over SSH), use `--no-browser`:
+
+```bash
+gcloud auth login --no-browser          # prints a command to run on a machine with a browser
+gcloud projects list                    # check that you see your project
+```
+
+You need a Google Cloud project **with billing enabled** and the Owner role on it (you have that
+on your own project). If you do not have a project yet: console.cloud.google.com → project picker →
+New project, then Billing → link a billing account.
+
+## Step 2. Create the Google sign-in client (console, ~5 min)
+
+1. https://console.cloud.google.com → select your project → **APIs & Services → OAuth consent
+   screen** (also shown as *Google Auth Platform*). Click *Get started*:
+   - App name: `DR grading workbench`; support email: yours.
+   - Audience: **External**.
+   - Contact email: yours. Accept and *Create*.
+2. **Audience** page → *Test users* → *Add users*: your own Gmail and each doctor's Google
+   address. While the app is in "Testing", only these accounts can sign in. (You can also click
+   *Publish app*; it only asks for name and email, so no Google review is needed.)
+3. **Clients** (or *Credentials → Create credentials → OAuth client ID*):
+   - Application type: **Web application**, name `dr-workbench`.
+   - Authorized JavaScript origins: add `http://localhost:8080` for now. The Cloud Run URL is
+     added in step 6, once it exists.
+   - Authorized redirect URIs: leave empty.
+   - *Create*, then copy the **Client ID** (`1234...-abc.apps.googleusercontent.com`). It is not a
+     secret; there is no client secret to keep.
+
+## Step 3. Local check on the 4090 (recommended, ~5 min, free)
+
+Runs the exact import + scoring that the cloud job will run, but into a throw-away SQLite file on
+the GPU. It confirms the real weights and the IDRiD files before you pay for anything.
+
+```bash
+pip install -r requirements-serve.txt   # in the training env (torch is already there)
+DATABASE_URL=sqlite:////tmp/dr_check.db IMAGE_DIR=/tmp/dr_check_images \
+  python scripts/import_idrid_to_db.py --idrid-dir data/idrid --score --device cuda
+```
+
+Expected output: `510 unique IDRiD photos; 6 byte-identical copies left out`, then the agreement
+with the IDRiD labels. It should be close to the offline evaluation (QWK 0.815, referable
+sensitivity/specificity 0.898/0.943 on all 516 entries; 510 photos here, so small differences are
+expected). **If it is far off, stop and send me the output.**
+
+Optional: look at the app locally first (same code as the cloud):
+
+```bash
+SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))") \
+DATABASE_URL=sqlite:////tmp/dr_check.db IMAGE_DIR=/tmp/dr_check_images \
+GOOGLE_CLIENT_ID=<client id from step 2> ADMIN_EMAILS=you@gmail.com \
+  uvicorn api.main:app --port 8080
+# over SSH from the Mac: ssh -L 8080:localhost:8080 <4090>  then open http://localhost:8080
+```
+
+## Step 4. Deploy (one script, ~15–20 min the first time)
+
+```bash
+export PROJECT_ID=<your-project-id>
+export GOOGLE_CLIENT_ID=<client id from step 2>
+export ADMIN_EMAILS=you@gmail.com                    # admins, comma-separated
+export ALLOWED_EMAILS=doc1@gmail.com,doc2@gmail.com  # who may sign in (admins always may)
+# export ALLOWED_DOMAINS=hospital.ch                 # optional, a whole domain
+# export REGION=europe-west6                         # default: Zurich
+bash deploy/gcp_deploy.sh
+```
+
+What it does, in order (safe to re-run; it reuses what already exists):
+
+| # | Creates | Name |
 |---|---|---|
-| Run `supabase/schema.sql` | Supabase dashboard (browser) | one-off |
-| Upload IDRiD | 4090 or Mac (wherever `data/idrid` is) | needs the images, not the model |
-| Score all rows | 4090 | needs weights; GPU makes 516 images quick |
-| Build + deploy container | 4090 (x86, like Cloud Run) | needs weights; a Mac build has to emulate amd64 |
-| Paste API URL into Lovable | browser | |
-| Local fallback for the demo | Mac | copy the model folder (~110 MB) to the Mac once |
+| 1 | Enables APIs | Cloud Run, Cloud Build, Artifact Registry, Cloud SQL Admin, Secret Manager, Storage |
+| 2 | Service account the app runs as | `dr-workbench@PROJECT.iam.gserviceaccount.com` |
+| 3 | Private image bucket | `PROJECT-dr-images` |
+| 4 | Cloud SQL PostgreSQL 16, smallest tier (takes ~10 min) | instance `dr-pg`, database `dr` |
+| 5 | Secrets (random DB password, token key) | `dr-database-url`, `dr-secret-key` |
+| 6 | Docker repo | Artifact Registry `dr` |
+| 7 | Builds the image in Cloud Build (uploads ~150 MB, mostly the model) | `dr-workbench:<timestamp>` |
+| 8 | Deploys the web app (2 CPU, 2 GiB, 0–2 instances, public URL, Google sign-in) | Cloud Run service `dr-workbench` |
+| 9 | Deploys the import job (not run yet) | Cloud Run job `dr-import` |
 
-## 3. Steps
+At the end it prints `Deployed: https://dr-workbench-....run.app`. Note that URL.
 
-### 3.0 One-off setup
-
-```bash
-git fetch && git checkout <this branch>
-uv pip install -r requirements-serve.txt        # adds fastapi, uvicorn, supabase, opencv
-export SUPABASE_URL=https://<project-ref>.supabase.co
-export SUPABASE_SERVICE_ROLE_KEY=<service role key>   # Settings > API. Never in git or in Lovable.
-```
-
-### 3.1 Create the tables
-
-Supabase dashboard > SQL Editor > paste `supabase/schema.sql` > Run. If Lovable already made a
-reviews table, delete block 2 before running. The RLS policies at the bottom are **demo-only**
-(open data, no login).
-
-The schema adds a duplicate guard: unique indexes on the IDRiD file (`dataset, source_folder,
-source_image`), on the photo content (`source_sha256`) and on `image_path`. Creating them fails if
-the table already holds duplicates, so on an existing table run `--check` (3.2) first.
-
-### 3.2 Upload IDRiD (510 unique images)
+## Step 5. Load IDRiD into the cloud (~10–20 min)
 
 ```bash
-python scripts/upload_idrid_to_supabase.py --dry-run           # no network: checks the join + resize
-python scripts/upload_idrid_to_supabase.py --check             # read-only: duplicates already in Supabase?
-python scripts/upload_idrid_to_supabase.py --remove-duplicates # delete duplicate objects it found, upload
-python scripts/upload_idrid_to_supabase.py --public-bucket     # upload (stops if duplicates are found)
+PROJECT_ID=<your-project-id> bash deploy/gcp_import.sh data/idrid
 ```
 
-**Duplicates.** Images uploaded by hand (dashboard, other paths or names, resized or not) are found
-by `--check`: every object outside `idrid/<image_id>.jpg` is downloaded and matched to the IDRiD
-originals by SHA-256 and by the vessel-pattern descriptor (cosine >= 0.9; a 1024-px re-encoded
-copy scores ~0.99; two different IDRiD photos score at most 0.48, apart from one re-exposed
-shot of the same eye at 0.90). The upload stops while
-duplicates exist. `--remove-duplicates` deletes only the duplicate **storage objects** and prints
-each path; duplicate **rows** are reported with a ready `delete` statement but never deleted by
-the script, because deleting a row also deletes its reviews. Objects that match no IDRiD image are
-listed and left alone. Re-running is idempotent: images already uploaded with the same content are
-skipped (`--overwrite` to redo).
+This uploads the original IDRiD folder to the bucket (`idrid-raw/`), then runs the `dr-import`
+job on CPU: 510 resized images into the bucket, rows into Cloud SQL, AI scores. The script prints
+the command to read the job log. **Check the agreement line matches step 3.**
 
-**IDRiD contains 6 byte-identical file pairs** (3 with different grades, e.g. a.IDRiD_118 grade 0
-= b.IDRiD_064 grade 3). The script keeps the first `image_id` of each pair and uploads 510 photos;
-it prints the 6 it leaves out.
+## Step 6. Allow Google sign-in on the Cloud Run URL
 
-- `--public-bucket`: simplest for Lovable (plain image URLs). Fine here because IDRiD is open data
-  (CC BY 4.0). For patient data you would keep the bucket private and use signed URLs (uncomment
-  block 4 of the schema).
-- **Metadata comes from the committed table** `data/splits/idrid/idrid_metadata_synthetic_v1.csv`
-  (`scripts/build_idrid_metadata.py`): `image_id` IDRID-I-0001..0516, `patient_id` and `age`
-  **synthetic** (flagged per row), `eye` **derived** from the optic-disc side (`eye_method`). The
-  script joins it to the image files and stops if a file is missing or a grade disagrees. Show
-  the synthetic flags in the UI and say it in the talk.
-- All 516 are our external test set; `source_folder` only records which IDRiD folder the file
-  came from (IDRiD reuses file names across its two folders).
-- Re-running is safe: unchanged images are skipped, and rows keep any predictions already written.
-- The committed CSV is also the brief's "CSV is fine" fallback if Supabase is down.
+Console → Google Auth Platform → **Clients** → `dr-workbench` → Authorized JavaScript origins →
+add the URL from step 4 exactly (`https://dr-workbench-....run.app`, no trailing slash) → Save.
+It can take a few minutes to take effect.
 
-### 3.3 Score all rows (writes predictions back)
+## Step 7. First sign-in and smoke test
+
+1. Open the URL → *Sign in with Google* with your `ADMIN_EMAILS` account. You are admin.
+2. The case list shows 510 IDRiD cases (patient ID and age are **synthetic**, flagged in the data).
+3. Grade one case: the AI grade appears only after you save. Check the admin views
+   (ground truth, scoring).
+4. Ask one doctor to sign in from their phone or laptop; they become a clinician automatically.
+   Anyone not on `ALLOWED_EMAILS` gets "not on the list of demo users".
+
+Change who may sign in later (no rebuild):
 
 ```bash
-python scripts/score_supabase.py --source local    # original IDRiD files = validated pipeline
-python scripts/score_supabase.py --source storage --dry-run   # 1024-px copies, compare only
+gcloud run services update dr-workbench --region europe-west6 \
+  --update-env-vars '^;^ALLOWED_EMAILS=a@gmail.com,b@gmail.com'
 ```
 
-The script prints QWK and referable sensitivity/specificity against IDRiD's grades. With
-`--source local` it should come out at the `eval_summary.json` numbers for this model (IDRiD QWK
-0.815, referable sens/spec 0.898/0.943). **If it does not, stop and tell me**: it would mean the
-serving path differs from the evaluated one. The `--source storage --dry-run` line tells you how
-much the 1024-px copies (what the UI shows and the API scores) change the result. Not measured yet.
-
-### 3.4 Build and deploy to Cloud Run (from the 4090)
+## Step 8. Demo day (9 Dec)
 
 ```bash
-gcloud auth login && gcloud config set project <PROJECT_ID>
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
-
-# Optional: test the container locally first
-docker build -t dr-api . && docker run --rm -p 8080:8080 dr-api
-curl localhost:8080/health
-curl -F file=@data/idrid/<some image>.jpg localhost:8080/predict
-
-# Store the service-role key as a secret (only needed for /predict/storage)
-printf '%s' "$SUPABASE_SERVICE_ROLE_KEY" | gcloud secrets create supabase-service-role --data-file=-
-
-gcloud run deploy dr-api \
-  --source . \
-  --region <REGION, e.g. europe-west6> \
-  --memory 2Gi --cpu 2 \
-  --min-instances 0 --max-instances 2 \
-  --allow-unauthenticated \
-  --set-env-vars SUPABASE_URL=$SUPABASE_URL \
-  --set-secrets SUPABASE_SERVICE_ROLE_KEY=supabase-service-role:latest
+# morning: keep one instance warm (no cold start while you present)
+gcloud run services update dr-workbench --region europe-west6 --min-instances 1
+# after the talk
+gcloud run services update dr-workbench --region europe-west6 --min-instances 0
 ```
 
-- `--source .` sends the folder to Cloud Build, which uses the `Dockerfile`. `.gcloudignore` makes
-  sure `model.safetensors` is uploaded (your `.gitignore` would otherwise exclude it).
-- The service account Cloud Run uses needs "Secret Manager Secret Accessor" on that secret; the
-  deploy command tells you if it is missing.
-- On demo day set `--min-instances 1` (`gcloud run services update dr-api --min-instances 1
-  --region ...`) so the first click does not wait for a cold start; set it back to 0 afterwards,
-  because an always-on instance is billed while idle.
-- The deploy prints the service URL, `https://dr-api-....run.app`. That is what Lovable needs.
+Fallback if the network or Google fails: the Mac stack at http://localhost:8080 with email +
+password (`docs/local_stack_guide.md`).
 
-What I measured here (container limited to 2 CPUs, random weights, same architecture): startup
-about 7 s, about 0.5-0.7 s per 1024-px image after the first request, about 620 MB RAM. Cloud
-Run timings will differ; check `/health` and one `/predict` after deploying.
-
-### 3.5 Connect Lovable
-
-CORS already allows `*.lovable.app`, `*.lovableproject.com`, `*.lovable.dev` and localhost. If the
-browser console still shows a CORS error, add the exact origin it names:
-`gcloud run services update dr-api --update-env-vars CORS_ORIGINS=https://<your-app>.lovable.app`.
-
-A prompt you can paste into Lovable:
-
-> Add a "Run model" button to the image detail page. It sends
-> `POST {API_URL}/predict/storage` with JSON `{"image_path": row.image_path, "image_id": row.image_id, "save": true}`
-> where API_URL is `https://dr-api-....run.app`. Show `pred_label`, `confidence`, a bar chart of
-> `probabilities`, `p_referable` as "Referable DR probability", a warning badge if `uncertain`
-> is true (show `uncertainty_reason`), and if `status` is "ungradable" show "Image quality
-> insufficient" instead of a grade. Always show the `disclaimer` text. Also add an "Upload new
-> image" option that sends the file as multipart form field `file` to `POST {API_URL}/predict`.
-
-Response shape (abridged):
-
-```json
-{"status": "graded", "pred_grade": 2, "pred_label": "Moderate NPDR", "confidence": 0.71,
- "probabilities": {"No DR": 0.05, "Mild NPDR": 0.12, "Moderate NPDR": 0.71, "Severe NPDR": 0.09, "Proliferative DR": 0.03},
- "p_referable": 0.83, "referable": true, "uncertain": false, "uncertainty_reason": null,
- "quality": {"tier": "ok", "flags": [], "measures": {...}},
- "model_version": "clean_v1_A_ce_512@<sha>", "grade_description": "...", "disclaimer": "..."}
-```
-
-(Numbers above are made up to show the format.)
-
-**Supabase Edge Function, optional.** Instead of the browser calling Cloud Run, Lovable can call a
-Supabase Edge Function that calls Cloud Run. Worth it only if you set `API_KEY` on the service
-(the key then stays server-side, not in browser code) or want the function to write the review
-and the prediction in one transaction. For the demo, the direct call is simpler and has one less
-moving part.
-
-## 4. Demo fallback on the Mac (no internet needed except for Supabase)
-
-Copy `models/clean_v1_A_ce_512/` from the 4090 to the Mac once (it has `model.safetensors`). Then:
+## Step 9. After the demo: keep the grades, then delete everything
 
 ```bash
-# Option A: no Docker, uses the Mac GPU (MPS)
-uv pip install -r requirements-serve.txt
-MODEL_DIR=models/clean_v1_A_ce_512 uv run uvicorn api.main:app --port 8080
+# optional: export the database (grades, history) to the bucket, then download it
+gcloud sql export sql dr-pg gs://<PROJECT>-dr-images/export/dr.sql.gz --database dr
+gcloud storage cp gs://<PROJECT>-dr-images/export/dr.sql.gz .
+# the export may first ask you to grant the Cloud SQL service account access to the bucket;
+# gcloud prints the exact command.
 
-# Option B: the same container as Cloud Run (arm64 build, runs natively on the M5)
-docker build -t dr-api . && docker run --rm -p 8080:8080 dr-api
+PROJECT_ID=<your-project-id> bash deploy/gcp_teardown.sh   # asks before each delete
 ```
 
-Point Lovable's API_URL at `http://localhost:8080` (CORS already allows localhost; an `https`
-Lovable page may block calls to plain `http://localhost` in some browsers, so test this before the
-talk). The brief also allows Streamlit/Gradio, so the existing app on the Mac is the last fallback.
+Cloud SQL is billed for every hour it exists, so do not forget this step. Cloud Run costs only
+while it serves requests (unless min-instances is 1). Current prices: the
+[Google Cloud pricing calculator](https://cloud.google.com/products/calculator). I have not
+written numbers here because they change.
 
-## 5. What the API does to an image, and its limits
+---
 
-```
-bytes -> RGB -> quality gate (black / washed out -> "ungradable", no grade)
-      -> resize 512x512 bicubic + ImageNet normalisation  (preprocessor_config.json)
-      -> SwinV2-tiny -> logits -> softmax(logits / T), T = 1.048 (calibration.json)
-      -> grade = argmax, referable = grade >= 2, P(referable) = P(2)+P(3)+P(4)
-      -> uncertain if top-1 < 65% or top-1 minus top-2 < 15%
-```
+## Troubleshooting
 
-Same steps as `scripts/evaluate_model.py`, so the validated numbers apply. Limits to say out loud:
+| Symptom | Likely cause and fix |
+|---|---|
+| Google button: "origin is not allowed" / error 400 | Step 6 not done, or the URL differs (http vs https, trailing slash). Wait a few minutes after saving. |
+| "Access blocked: app has not completed verification" | The account is not a test user (step 2.2) and the app is not published. |
+| "x@gmail.com is not on the list of demo users" | Add it to `ALLOWED_EMAILS` (step 7). |
+| Cloud Build fails with a permission error on a new project | New projects build with the Compute Engine default service account. Grant it the builder role: `gcloud projects add-iam-policy-binding $PROJECT_ID --member serviceAccount:$(gcloud projects describe $PROJECT_ID --format 'value(projectNumber)')-compute@developer.gserviceaccount.com --role roles/cloudbuild.builds.builder`, then re-run step 4. |
+| `--allow-unauthenticated` refused | An organization policy blocks public services (only on company/university accounts). Use a personal project. |
+| Page loads, then "Cannot reach the backend" | Check logs: `gcloud run services logs read dr-workbench --region europe-west6 --limit 50`. |
+| Import job failed | `gcloud run jobs executions list --job dr-import --region europe-west6`, then the logs command `gcp_import.sh` printed. Re-running is safe (it updates existing rows instead of adding duplicates). |
+| First request after a pause is slow | Cold start (model load). Use min-instances 1 on demo day. |
 
-- **Quality gate is a heuristic** (thresholds from `docs/data_overview.md`). It catches black and
-  washed-out frames, but a random-noise image passed it in my test (tier "ok"), and the model gives
-  noise a confident "No DR" (eval sanity check). It is not an out-of-distribution detector.
-- **Referable = argmax grade >= 2**, the rule behind the reported sens/spec. A threshold on
-  P(referable) tuned on clean val would be better (see results page) but is not fitted for this
-  model yet, so the API reports the probability and keeps the validated rule.
-- **1024-px storage copies** are resized twice (4288 -> 1024 -> 512). Step 3.3 measures whether
-  that matters.
-- **Open endpoints**: `--allow-unauthenticated` plus demo RLS means anyone with the URL can call
-  it. Fine for open data and a demo; a hospital deployment needs auth, private storage, audit
-  logging and no PHI leaving the network.
+## Updating after a code change
+
+Backend change: `git pull` on the 4090, then re-run step 4 (new revision, same data).
+UI change in `retina-review`: rebuild the committed UI with `bash deploy/build_web.sh ../retina-review`
+(needs bun and the retina-review branch `claude/own-sql-backend`), commit `web/`, re-run step 4.
+
+## Where the pieces are
+
+- `deploy/gcp_deploy.sh`, `deploy/gcp_import.sh`, `deploy/gcp_teardown.sh`, `deploy/build_web.sh`
+- `api/` (FastAPI: data routes under `/api`, Google sign-in, serves `web/`), `src/inference.py` (model)
+- `scripts/import_idrid_to_db.py` (validated IDRiD import + scoring)
+- `web/` built UI from `rmsandu/retina-review` branch `claude/own-sql-backend` (see `web/BUILD_INFO`)
+- Local / hospital setup: `docs/local_stack_guide.md`
+
+The earlier Supabase/Lovable Cloud path (`scripts/upload_idrid_to_supabase.py`,
+`scripts/score_supabase.py`, `supabase/schema.sql`) is superseded and no longer needed.
