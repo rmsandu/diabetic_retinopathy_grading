@@ -19,6 +19,7 @@ create table if not exists public.fundus_images (
     true_grade           smallint check (true_grade between 0 and 4),     -- IDRiD reference grade (ICDR 0-4)
     dme_grade            smallint check (dme_grade between 0 and 2),      -- IDRiD risk of macular edema
     image_path         text not null,             -- object path inside the storage bucket
+    source_sha256      text,                      -- SHA-256 of the original IDRiD file (duplicate guard)
     width              integer,
     height             integer,
     -- Filled by scripts/score_supabase.py or by the API (image_id given):
@@ -32,6 +33,18 @@ create table if not exists public.fundus_images (
     predicted_at       timestamptz,
     created_at         timestamptz not null default now()
 );
+
+-- Duplicate guard. ADD COLUMN covers tables created before this column existed. Creating a unique
+-- index FAILS if duplicates are already there: run
+--   python scripts/upload_idrid_to_supabase.py --check
+-- first, remove what it reports, then re-run this file.
+alter table public.fundus_images add column if not exists source_sha256 text;
+create unique index if not exists fundus_images_source_uidx
+    on public.fundus_images (dataset, source_folder, source_image);   -- same IDRiD file twice
+create unique index if not exists fundus_images_sha_uidx
+    on public.fundus_images (source_sha256);                          -- same photo content twice
+create unique index if not exists fundus_images_path_uidx
+    on public.fundus_images (image_path);                             -- two rows, one stored image
 
 create index if not exists fundus_images_eye_idx   on public.fundus_images (eye);
 create index if not exists fundus_images_age_idx   on public.fundus_images (age);

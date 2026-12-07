@@ -64,6 +64,20 @@ Grade mix by source: EyePACS 77% / 5% / 15% / 1% / 2%; APTOS 49% / 10% / 27% / 5
 All 516 IDRiD Disease Grading images are used as the external test set; none is used for training or tuning.
 IDRiD's own train/test folder split is therefore irrelevant here and is not reported.
 
+**IDRiD has duplicates.** 6 pairs of files are byte-identical, so the 516 entries are 510 distinct
+photos; 3 pairs carry different grades. One more pair (a.IDRiD_013 grade 3 / a.IDRiD_397 grade 2) is the
+same eye and field with different exposure (descriptor similarity 0.90). The reported IDRiD metrics count
+all 516 entries, so each duplicate photo is scored twice, once against each label.
+
+| Kept (first) | Duplicate | Grades |
+|---|---|---|
+| a.IDRiD_021 | a.IDRiD_391 | 1 vs **2** |
+| a.IDRiD_028 | a.IDRiD_327 | 4 vs **3** |
+| a.IDRiD_045 | a.IDRiD_333 | 2 vs 2 (DME 0 vs 1) |
+| a.IDRiD_073 | a.IDRiD_375 | 2 vs 2 |
+| a.IDRiD_079 | a.IDRiD_279 | 1 vs 1 |
+| a.IDRiD_118 | b.IDRiD_064 | 0 vs **3** |
+
 ![](../reports/data_overview/06_idrid_grade_and_dme.png)
 
 | Images | Grade 0 | Grade 1 | Grade 2 | Grade 3 | Grade 4 |

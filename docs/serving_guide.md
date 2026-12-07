@@ -78,13 +78,33 @@ Supabase dashboard > SQL Editor > paste `supabase/schema.sql` > Run. If Lovable 
 reviews table, delete block 2 before running. The RLS policies at the bottom are **demo-only**
 (open data, no login).
 
-### 3.2 Upload IDRiD (516 images)
+The schema adds a duplicate guard: unique indexes on the IDRiD file (`dataset, source_folder,
+source_image`), on the photo content (`source_sha256`) and on `image_path`. Creating them fails if
+the table already holds duplicates, so on an existing table run `--check` (3.2) first.
+
+### 3.2 Upload IDRiD (510 unique images)
 
 ```bash
-python scripts/upload_idrid_to_supabase.py --dry-run       # no network: checks the join + resize
-python scripts/upload_idrid_to_supabase.py --limit 5       # try 5 images, look in the dashboard
-python scripts/upload_idrid_to_supabase.py --public-bucket # all 516
+python scripts/upload_idrid_to_supabase.py --dry-run           # no network: checks the join + resize
+python scripts/upload_idrid_to_supabase.py --check             # read-only: duplicates already in Supabase?
+python scripts/upload_idrid_to_supabase.py --remove-duplicates # delete duplicate objects it found, upload
+python scripts/upload_idrid_to_supabase.py --public-bucket     # upload (stops if duplicates are found)
 ```
+
+**Duplicates.** Images uploaded by hand (dashboard, other paths or names, resized or not) are found
+by `--check`: every object outside `idrid/<image_id>.jpg` is downloaded and matched to the IDRiD
+originals by SHA-256 and by the vessel-pattern descriptor (cosine >= 0.9; a 1024-px re-encoded
+copy scores ~0.99; two different IDRiD photos score at most 0.48, apart from one re-exposed
+shot of the same eye at 0.90). The upload stops while
+duplicates exist. `--remove-duplicates` deletes only the duplicate **storage objects** and prints
+each path; duplicate **rows** are reported with a ready `delete` statement but never deleted by
+the script, because deleting a row also deletes its reviews. Objects that match no IDRiD image are
+listed and left alone. Re-running is idempotent: images already uploaded with the same content are
+skipped (`--overwrite` to redo).
+
+**IDRiD contains 6 byte-identical file pairs** (3 with different grades, e.g. a.IDRiD_118 grade 0
+= b.IDRiD_064 grade 3). The script keeps the first `image_id` of each pair and uploads 510 photos;
+it prints the 6 it leaves out.
 
 - `--public-bucket`: simplest for Lovable (plain image URLs). Fine here because IDRiD is open data
   (CC BY 4.0). For patient data you would keep the bucket private and use signed URLs (uncomment
@@ -96,7 +116,7 @@ python scripts/upload_idrid_to_supabase.py --public-bucket # all 516
   the synthetic flags in the UI and say it in the talk.
 - All 516 are our external test set; `source_folder` only records which IDRiD folder the file
   came from (IDRiD reuses file names across its two folders).
-- Re-running is safe: files are upserted, and rows keep any predictions already written.
+- Re-running is safe: unchanged images are skipped, and rows keep any predictions already written.
 - The committed CSV is also the brief's "CSV is fine" fallback if Supabase is down.
 
 ### 3.3 Score all rows (writes predictions back)

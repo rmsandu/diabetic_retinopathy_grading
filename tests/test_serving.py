@@ -124,6 +124,27 @@ class _Bucket:
             raise KeyError(path)
         return self.store[path]
 
+    def list(self, prefix="", options=None):
+        """Like Supabase: files directly under prefix (with an id) and sub-folders (id None)."""
+        base = f"{prefix}/" if prefix else ""
+        files, folders = [], set()
+        for path in self.store:
+            if not path.startswith(base):
+                continue
+            rest = path[len(base):]
+            if "/" in rest:
+                folders.add(rest.split("/", 1)[0])
+            else:
+                files.append({"name": rest, "id": path})
+        entries = [{"name": f, "id": None} for f in sorted(folders)] + files
+        o = options or {}
+        start = o.get("offset", 0)
+        return entries[start : start + o.get("limit", 100)]
+
+    def remove(self, paths):
+        for path in paths:
+            self.store.pop(path, None)
+
 
 class _Storage:
     def __init__(self):
@@ -162,7 +183,7 @@ def make_fake_idrid(root: Path, n_train=3, n_test=2) -> None:
             w.writerow(["Image name", "Retinopathy grade", "Risk of macular edema "])
             for i in range(1, n + 1):
                 name = f"IDRiD_{i:03d}"
-                fundus_like(i, (1200, 800)).save(img_dir / f"{name}.jpg")
+                fundus_like(i + (100 if split == "test" else 0), (1200, 800)).save(img_dir / f"{name}.jpg")
                 w.writerow([name, i % 5, i % 3])
 
 
@@ -228,6 +249,81 @@ def test_upload_script_with_fake_supabase(tmp_path, monkeypatch):
     assert max(r["width"], r["height"]) == 512
     assert set(fake.storage.objects) == {row["image_path"] for row in rows.values()}
     assert fake.storage.buckets == ["fundus-images"]
+
+
+# ---------- duplicate guard -----------------------------------------------------------------
+def _run_upload(up, tmp_path, *extra):
+    return up.main(["--idrid-dir", str(tmp_path / "idrid"), "--metadata-csv", str(tmp_path / "meta.csv"),
+                    "--max-side", "512", *extra])
+
+
+@pytest.fixture
+def uploader(tmp_path, monkeypatch):
+    import scripts.upload_idrid_to_supabase as up
+
+    make_fake_idrid(tmp_path / "idrid")
+    write_fake_metadata(tmp_path / "meta.csv")
+    fake = FakeSupabase()
+    monkeypatch.setattr(up, "get_client", lambda: fake)
+    monkeypatch.setattr(up, "FINGERPRINT_CACHE", tmp_path / "no_cache.npz")
+    return up, fake
+
+
+def test_upload_twice_skips_and_adds_nothing(uploader, tmp_path, capsys):
+    up, fake = uploader
+    assert _run_upload(up, tmp_path) == 0
+    objects, rows = dict(fake.storage.objects), {k: dict(v) for k, v in fake.db["fundus_images"].items()}
+    assert all(len(r["source_sha256"]) == 64 for r in rows.values())
+    assert _run_upload(up, tmp_path) == 0
+    assert "Skipped 5 images" in capsys.readouterr().out
+    assert fake.storage.objects == objects and fake.db["fundus_images"] == rows
+    assert _run_upload(up, tmp_path, "--check") == 0
+
+
+def test_identical_files_inside_idrid_are_uploaded_once(uploader, tmp_path, capsys):
+    up, fake = uploader
+    src = tmp_path / "idrid/B. Disease Grading/1. Original Images"
+    (src / "b. Testing Set/IDRiD_002.jpg").write_bytes((src / "a. Training Set/IDRiD_003.jpg").read_bytes())
+    assert _run_upload(up, tmp_path) == 0
+    assert "IDRID-I-0005" not in fake.db["fundus_images"]  # b/IDRiD_002 = a/IDRiD_003 (IDRID-I-0003)
+    assert len(fake.storage.objects) == 4
+    assert "IDRID-I-0005 (b. IDRiD_002" in capsys.readouterr().out
+
+
+def test_manual_upload_is_detected_blocked_and_removable(uploader, tmp_path, capsys):
+    up, fake = uploader
+    original = tmp_path / "idrid/B. Disease Grading/1. Original Images/a. Training Set/IDRiD_002.jpg"
+    copy = Image.open(original).convert("RGB")
+    copy.thumbnail((700, 700))  # resized + re-encoded, as a dashboard upload of a smaller copy
+    fake.storage.buckets.append("fundus-images")  # created by hand in the dashboard
+    fake.storage.objects["IDRiD_002.jpg"] = jpeg_bytes(copy)
+    fake.storage.objects["manual/original.jpg"] = original.read_bytes()  # byte-identical copy
+    fake.storage.objects["notes/other.jpg"] = jpeg_bytes(fundus_like(999))  # not an IDRiD image
+
+    assert _run_upload(up, tmp_path, "--check") == 1
+    out = capsys.readouterr().out
+    assert "'IDRiD_002.jpg' is IDRID-I-0002" in out and "'manual/original.jpg' is IDRID-I-0002" in out
+    assert "'notes/other.jpg' matches no IDRiD image" in out
+
+    assert _run_upload(up, tmp_path) == 2  # stops before writing anything
+    assert not fake.db.get("fundus_images")
+
+    assert _run_upload(up, tmp_path, "--remove-duplicates") == 0
+    assert "IDRiD_002.jpg" not in fake.storage.objects and "manual/original.jpg" not in fake.storage.objects
+    assert "notes/other.jpg" in fake.storage.objects
+    assert len(fake.db["fundus_images"]) == 5
+
+
+def test_duplicate_row_blocks_upload_and_is_never_deleted(uploader, tmp_path, capsys):
+    up, fake = uploader
+    assert _run_upload(up, tmp_path) == 0
+    dup = dict(fake.db["fundus_images"]["IDRID-I-0002"], image_id="MANUAL-1", image_path="manual/x.jpg")
+    fake.db["fundus_images"]["MANUAL-1"] = dup
+    assert _run_upload(up, tmp_path, "--remove-duplicates") == 2
+    out = capsys.readouterr().out
+    assert "row MANUAL-1: same IDRiD file as IDRID-I-0002" in out
+    assert "delete from public.fundus_images where image_id in ('MANUAL-1')" in out
+    assert "MANUAL-1" in fake.db["fundus_images"]
 
 
 # ---------- predictor -----------------------------------------------------------------------
