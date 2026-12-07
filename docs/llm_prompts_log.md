@@ -272,3 +272,19 @@ python3 scripts/log_prompt.py \
 - **Modified:** Framed the result as reproduction success plus evidence that the paper's 69.6% is a validation artefact (augmented copies + best-of-100-noisy-epochs selection on the reporting set), not a better model. Compared EAM test numbers only within the provided-folder runs; clean-split models are on a different test set, so IDRiD is used as the common cohort.
 - **Discarded:** Paired bootstrap vs clean models (compare_runs scores the clean val/test splits, which overlap the provided train folder this model saw; IDRiD CIs already do not overlap with A 512). Changing the selected model: clean A 512 px stays selected.
 - **Notes:** Only the epoch-4 checkpoint was saved, so epochs 91/100 have no test/IDRiD numbers. One seed.
+
+### Entry 029 — 2026-12-07T18:25:40+01:00
+- **Phase:** Phase 1 - Data Analysis (Distributions & Image Quality)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `create me photos, diagrams, charts that show the data distribution in the EAM for the best model and EAM original vs augmented (incl. number of labels per disease grade); the same demographics for the IDRiD test set; statistics for patient age; how many and which images are unusable in EAM and IDRiD test (black / very noisy)`
+- **Adopted:** scripts/image_quality_scan.py (brightness, green contrast, saturation, Laplacian sharpness, Immerkaer noise on all 88,710 clean EAM + 516 IDRiD images, 1 min) and scripts/data_overview.py (14 PNGs, summary.json, flagged_images.csv with best-model probabilities) + docs/data_overview.md. Two-tier flags set by inspecting sorted contact sheets: unusable = black (mean<18 or green std<1.5) or washed out (>=60% saturated); poor = very dark (18-22), partly over-exposed (25-60%), blurry (Laplacian var<16). EAM clean test: 2 unusable, 19 poor (21, 0.24%); all splits 44 unusable; IDRiD 0. Best model (clean_v1_A_ce_512) predicts No DR on all 44 unusable images (median conf 83%, 3 uncertain); 8 of them carry a disease label.
+- **Modified:** Age: not charted - EyePACS, APTOS and IDRiD publish no age/sex/ethnicity; replaced by the available fields (source, laterality, patients with one/both eyes, IDRiD DME grade). Corrected the earlier 'black and noisy images' remark: those were the synthetic sanity probes in evaluate_model.py, not dataset images. Grade colours: ordinal one-hue ramp (validated) instead of the app's ICDR colours, whose orange/red pair failed the colour-distinguishability check. Washed-out threshold raised 0.5 -> 0.6 after one 0.55 image showed visible vessels.
+- **Discarded:** Noise as a flag: the Immerkaer estimate ranks sharp, textured retinas highest, not noisy images. A learned gradability model (out of scope; heuristics are explainable and the unusable tier was checked image by image). Guessing the meaning of augmentation codes (undocumented).
+
+### Entry 030 — 2026-12-07T18:55:53+01:00
+- **Phase:** Phase 1 - Data Analysis (Distributions & Image Quality)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `we use the entire IDRiD of 516 images as test set; I don't need the official IDRiD train/test split, just the total numbers`
+- **Adopted:** Verified every evaluation used all 516 IDRiD images (load_idrid_records reads both folders; all eval_summary.json n_samples=516). IDRiD figures and docs/data_overview.md now report only the 516-image external test set: grade counts 168/25/168/93/62, DME 222/51/243, DR x DME cross-tab on 516, quality flags on 516 (0 flagged), lowest-quality gallery drawn from all 516.
+- **Modified:** Gallery captions keep an a./b. folder prefix because IDRiD file names repeat across its two folders (IDRiD_001 exists in both, different photos).
+- **Discarded:** Per-folder (413/103) IDRiD breakdowns in figures, tables and summary.json.

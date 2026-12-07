@@ -1,0 +1,282 @@
+{
+ "provided": {
+  "test": {
+   "files": {
+    "0": 6896,
+    "1": 1862,
+    "2": 2999,
+    "3": 978,
+    "4": 1466
+   },
+   "originals": {
+    "0": 6896,
+    "1": 465,
+    "2": 1513,
+    "3": 127,
+    "4": 251
+   },
+   "augmented": {
+    "0": 0,
+    "1": 1397,
+    "2": 1486,
+    "3": 851,
+    "4": 1215
+   },
+   "gf_files": 829
+  },
+  "train": {
+   "files": {
+    "0": 55162,
+    "1": 18470,
+    "2": 24198,
+    "3": 7936,
+    "4": 9475
+   },
+   "originals": {
+    "0": 55162,
+    "1": 3700,
+    "2": 12100,
+    "3": 995,
+    "4": 1905
+   },
+   "augmented": {
+    "0": 0,
+    "1": 14770,
+    "2": 12098,
+    "3": 6941,
+    "4": 7570
+   },
+   "gf_files": 6854
+  },
+  "val": {
+   "files": {
+    "0": 6895,
+    "1": 1840,
+    "2": 3024,
+    "3": 1000,
+    "4": 1468
+   },
+   "originals": {
+    "0": 6895,
+    "1": 462,
+    "2": 1510,
+    "3": 125,
+    "4": 245
+   },
+   "augmented": {
+    "0": 0,
+    "1": 1378,
+    "2": 1514,
+    "3": 875,
+    "4": 1223
+   },
+   "gf_files": 804
+  },
+  "all": {
+   "files": {
+    "0": 68953,
+    "1": 22172,
+    "2": 30221,
+    "3": 9914,
+    "4": 12409
+   },
+   "originals": {
+    "0": 68953,
+    "1": 4627,
+    "2": 15123,
+    "3": 1247,
+    "4": 2401
+   },
+   "augmented": {
+    "0": 0,
+    "1": 17545,
+    "2": 15098,
+    "3": 8667,
+    "4": 10008
+   },
+   "gf_files": 8487
+  }
+ },
+ "augmentation_codes": {
+  "ALL": 14089,
+  "FA": 7636,
+  "FS": 6704,
+  "HFF": 6613,
+  "HB": 6245,
+  "HBF": 2480,
+  "BF": 1122,
+  "HF": 1122,
+  "SF": 997,
+  "FF": 996,
+  "FSF": 713,
+  "T": 538,
+  "CF": 466,
+  "RB": 465,
+  "FS-HFA": 126,
+  "HB-HFA": 126,
+  "BFF": 125,
+  "S": 125,
+  "HFA": 124,
+  "FA-HFA": 97,
+  "FA-t": 67,
+  "HB-T": 64,
+  "FS-T": 61,
+  "t": 38,
+  "BF-t": 37,
+  "BFF-t": 37,
+  "HF-t": 37,
+  "S-t": 34,
+  "FA-T": 20,
+  "ALL-T": 14
+ },
+ "clean_v1": {
+  "test": {
+   "images": {
+    "0": 6715,
+    "1": 426,
+    "2": 1412,
+    "3": 106,
+    "4": 212
+   },
+   "patients": 4721,
+   "sources": {
+    "EyePACS": 8516,
+    "APTOS": 355
+   },
+   "eyes": {
+    "left": 4258,
+    "right": 4258,
+    "unknown": 355
+   }
+  },
+  "train": {
+   "images": {
+    "0": 53718,
+    "1": 3406,
+    "2": 11300,
+    "3": 845,
+    "4": 1699
+   },
+   "patients": 37761,
+   "sources": {
+    "EyePACS": 68047,
+    "APTOS": 2921
+   },
+   "eyes": {
+    "right": 34028,
+    "left": 34019,
+    "unknown": 2921
+   }
+  },
+  "val": {
+   "images": {
+    "0": 6715,
+    "1": 426,
+    "2": 1412,
+    "3": 106,
+    "4": 212
+   },
+   "patients": 4720,
+   "sources": {
+    "EyePACS": 8486,
+    "APTOS": 385
+   },
+   "eyes": {
+    "left": 4248,
+    "right": 4238,
+    "unknown": 385
+   }
+  }
+ },
+ "clean_v1_grade_by_source": {
+  "APTOS": {
+   "0": 1805,
+   "1": 370,
+   "2": 999,
+   "3": 193,
+   "4": 294
+  },
+  "EyePACS": {
+   "0": 65343,
+   "1": 3888,
+   "2": 13125,
+   "3": 864,
+   "4": 1829
+  }
+ },
+ "idrid": {
+  "all": {
+   "grade": {
+    "0": 168,
+    "1": 25,
+    "2": 168,
+    "3": 93,
+    "4": 62
+   },
+   "dme": {
+    "0": 222,
+    "1": 51,
+    "2": 243
+   }
+  }
+ },
+ "quality_flags": {
+  "EAM_test": {
+   "n": 8871,
+   "black": 2,
+   "washed_out": 0,
+   "very_dark": 10,
+   "overexposed": 4,
+   "blurry": 5,
+   "unusable": 2,
+   "poor": 19
+  },
+  "EAM_train": {
+   "n": 70968,
+   "black": 21,
+   "washed_out": 15,
+   "very_dark": 94,
+   "overexposed": 23,
+   "blurry": 63,
+   "unusable": 36,
+   "poor": 180
+  },
+  "EAM_val": {
+   "n": 8871,
+   "black": 4,
+   "washed_out": 2,
+   "very_dark": 10,
+   "overexposed": 2,
+   "blurry": 8,
+   "unusable": 6,
+   "poor": 20
+  },
+  "IDRiD_all": {
+   "n": 516,
+   "black": 0,
+   "washed_out": 0,
+   "very_dark": 0,
+   "overexposed": 0,
+   "blurry": 0,
+   "unusable": 0,
+   "poor": 0
+  }
+ },
+ "age_available": false,
+ "figures": [
+  "01_eam_provided_original_vs_augmented.png",
+  "02_eam_augmentation_types_by_grade_and_split.png",
+  "03_grade_mix_across_cohorts.png",
+  "04_eam_clean_split_best_model.png",
+  "05_eam_clean_sources_laterality_patients.png",
+  "06_idrid_grade_and_dme.png",
+  "07_image_quality_distributions.png",
+  "08_unusable_images_per_cohort.png",
+  "09_flagged_images_by_grade.png",
+  "10_example_offline_augmentations.png",
+  "11_example_images_per_grade.png",
+  "12_flagged_eam_test.png",
+  "13_unusable_eam_all_splits.png",
+  "14_idrid_lowest_quality.png"
+ ]
+}
