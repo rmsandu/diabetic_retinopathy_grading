@@ -1,0 +1,29 @@
+{
+  "eam_dir": "data/eam",
+  "output_dir": "models/swinv2_dr_ce",
+  "backbone": "microsoft/swinv2-tiny-patch4-window8-256",
+  "epochs": 15,
+  "batch_size": 64,
+  "grad_accum": 4,
+  "lr": 0.0004,
+  "weight_decay": 0.05,
+  "warmup_ratio": 0.1,
+  "max_grad_norm": 1.0,
+  "class_weights": "none",
+  "augment": "none",
+  "max_train_samples": 30000,
+  "patience": 5,
+  "num_workers": 6,
+  "seed": 42,
+  "log_every": 10,
+  "wandb_log_model": false,
+  "wandb_mode": "online",
+  "wandb_project": null,
+  "wandb_entity": null,
+  "wandb_run_name": "ce-unweighted",
+  "wandb_group": null,
+  "wandb_tags": [
+    "loss-comparison",
+    "ce"
+  ]
+}
