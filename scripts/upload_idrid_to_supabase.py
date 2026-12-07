@@ -263,6 +263,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--remove-duplicates", action="store_true",
                     help="delete storage objects that duplicate an IDRiD image (rows: SQL is printed)")
     ap.add_argument("--overwrite", action="store_true", help="re-upload images that are already there")
+    ap.add_argument("--export-dir", type=Path, default=None,
+                    help="also write the resized JPEGs (idrid/<image_id>.jpg) and idrid_cases.csv here; "
+                         "with --dry-run this is the Lovable Cloud path (drag the folder into Storage, "
+                         "give the CSV to the Lovable chat)")
     args = ap.parse_args(argv)
 
     records = load_catalog(args.idrid_dir, args.metadata_csv)
@@ -313,6 +317,10 @@ def main(argv: list[str] | None = None) -> int:
             continue
         data, w, h = resize_jpeg(rec["file_path"], args.max_side)
         row |= {"width": w, "height": h}
+        if args.export_dir is not None:
+            out = args.export_dir / row["image_path"]
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
         if client is not None:
             client.storage.from_(args.bucket).upload(
                 row["image_path"], data, {"content-type": "image/jpeg", "upsert": "true"}
@@ -327,6 +335,10 @@ def main(argv: list[str] | None = None) -> int:
         for start in range(0, len(rows), 100):
             client.table(args.table).upsert(rows[start : start + 100]).execute()
         print(f"Upserted {len(rows)} rows into '{args.table}'.")
+    if args.export_dir is not None:
+        csv_path = args.export_dir / "idrid_cases.csv"
+        pd.DataFrame(rows).to_csv(csv_path, index=False)
+        print(f"Exported {len(rows)} images under {args.export_dir / 'idrid'} and {csv_path}.")
 
     return 0
 

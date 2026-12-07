@@ -430,3 +430,31 @@ def test_batch_scorer_writes_back(tiny_model_dir, monkeypatch, capsys):
     stored = fake.db["fundus_images"]
     assert all(r["predicted_at"] and r["probabilities"] for r in stored.values())
     assert "QWK=" in capsys.readouterr().out
+
+
+def test_check_ai_scores_reads_numbers_and_labels(tmp_path, capsys):
+    from scripts.check_ai_scores import main
+
+    p = tmp_path / "export.csv"
+    p.write_text("true_grade,pred_label\n0,No DR\n2,Moderate NPDR\n4,Severe NPDR\n3,\n1,No DR\n")
+    assert main([str(p), "--pred-col", "pred_label"]) == 0
+    out = capsys.readouterr().out
+    assert "compared: 4" in out and "without AI grade (ungradable/unscored): 1" in out
+    assert "qwk" in out
+    assert main([str(p), "--pred-col", "missing"]) == 1
+
+
+def test_upload_export_dir_for_lovable(tmp_path):
+    import scripts.upload_idrid_to_supabase as up
+
+    make_fake_idrid(tmp_path / "idrid")
+    write_fake_metadata(tmp_path / "meta.csv")
+    out = tmp_path / "export"
+    rc = up.main(["--idrid-dir", str(tmp_path / "idrid"), "--metadata-csv", str(tmp_path / "meta.csv"),
+                  "--max-side", "256", "--dry-run", "--export-dir", str(out)])
+    assert rc == 0
+    rows = list(csv.DictReader((out / "idrid_cases.csv").open()))
+    assert rows and all((out / r["image_path"]).exists() for r in rows)
+    assert "file_path" not in rows[0] and rows[0]["age_synthetic"] == "True"
+    with Image.open(out / rows[0]["image_path"]) as im:
+        assert max(im.size) == 256
