@@ -4,17 +4,20 @@
 
 -- 1. One row per fundus image --------------------------------------------------------------
 create table if not exists public.fundus_images (
-    image_id           text primary key,          -- e.g. train_IDRiD_001 (IDRiD reuses names across its two folders)
-    dataset            text not null default 'IDRiD',
-    idrid_folder       text not null check (idrid_folder in ('train', 'test')),
-                                                  -- IDRiD's own folder. All 516 images are an external test
-                                                  -- set for our model (it was trained on EAM only).
-    original_name      text not null,             -- file name in the IDRiD CSV, e.g. IDRiD_001
-    eye                text not null check (eye in ('left', 'right')),
-    age                smallint not null check (age between 0 and 120),
-    metadata_synthetic boolean not null default true,  -- TRUE: eye and age are generated, IDRiD does not publish them
-    true_grade         smallint check (true_grade between 0 and 4),  -- IDRiD reference grade (ICDR 0-4)
-    dme_grade          smallint check (dme_grade between 0 and 2),   -- IDRiD risk of macular edema
+    -- Metadata comes from data/splits/idrid/idrid_metadata_synthetic_v1.csv (frozen, checksummed).
+    image_id             text primary key,        -- IDRID-I-0001 ... IDRID-I-0516
+    patient_id           text not null,           -- IDRID-P-xxxx, SYNTHETIC (one per image)
+    dataset              text not null default 'IDRiD',
+    source_folder        text not null,           -- IDRiD folder ("a. Training Set" / "b. Testing Set");
+                                                  -- all 516 are an external test set for our model
+    source_image         text not null,           -- IDRiD file name, e.g. IDRiD_001 (repeats across folders)
+    eye                  text not null check (eye in ('left', 'right')),  -- DERIVED from the optic-disc side
+    eye_method           text,                    -- auto_optic_disc | manual_review
+    age                  smallint not null check (age between 0 and 120), -- SYNTHETIC
+    patient_id_synthetic boolean not null default true,
+    age_synthetic        boolean not null default true,
+    true_grade           smallint check (true_grade between 0 and 4),     -- IDRiD reference grade (ICDR 0-4)
+    dme_grade            smallint check (dme_grade between 0 and 2),      -- IDRiD risk of macular edema
     image_path         text not null,             -- object path inside the storage bucket
     width              integer,
     height             integer,

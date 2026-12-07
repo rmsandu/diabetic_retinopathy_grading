@@ -3,7 +3,7 @@
 Endpoints
     GET  /health            model version, device, whether Supabase is configured
     POST /predict           multipart upload: field "file" = fundus image (JPEG/PNG)
-    POST /predict/storage   JSON {"image_path": "idrid/test/IDRiD_001.jpg", "image_id": "...",
+    POST /predict/storage   JSON {"image_path": "idrid/IDRID-I-0001.jpg", "image_id": "IDRID-I-0001",
                                   "save": true}  -> reads the image from the Supabase bucket;
                             with image_id + save, writes the prediction to that table row.
 
@@ -90,8 +90,8 @@ def respond(pred: dict, **extra) -> dict:
 
 
 class StorageRequest(BaseModel):
-    image_path: str = Field(..., examples=["idrid/test/IDRiD_001.jpg"])
-    image_id: str | None = Field(None, examples=["test_IDRiD_001"])
+    image_path: str = Field(..., examples=["idrid/IDRID-I-0001.jpg"])
+    image_id: str | None = Field(None, examples=["IDRID-I-0001"])
     save: bool = False
 
 

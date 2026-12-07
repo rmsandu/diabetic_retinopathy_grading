@@ -10,7 +10,7 @@ GCP or Lovable yet: the steps below are the ones you run yourself.
 ```mermaid
 flowchart LR
     subgraph GPU["4090 (has data/idrid + model.safetensors)"]
-        U["upload_idrid_to_supabase.py<br/>resize to 1024 px, synthetic eye/age"]
+        U["upload_idrid_to_supabase.py<br/>resize to 1024 px + metadata CSV"]
         S["score_supabase.py<br/>grades all 516, writes back"]
         B["docker build / gcloud run deploy"]
     end
@@ -81,7 +81,7 @@ reviews table, delete block 2 before running. The RLS policies at the bottom are
 ### 3.2 Upload IDRiD (516 images)
 
 ```bash
-python scripts/upload_idrid_to_supabase.py --dry-run       # no network: checks files, writes CSV
+python scripts/upload_idrid_to_supabase.py --dry-run       # no network: checks the join + resize
 python scripts/upload_idrid_to_supabase.py --limit 5       # try 5 images, look in the dashboard
 python scripts/upload_idrid_to_supabase.py --public-bucket # all 516
 ```
@@ -89,14 +89,15 @@ python scripts/upload_idrid_to_supabase.py --public-bucket # all 516
 - `--public-bucket`: simplest for Lovable (plain image URLs). Fine here because IDRiD is open data
   (CC BY 4.0). For patient data you would keep the bucket private and use signed URLs (uncomment
   block 4 of the schema).
-- **Eye and age are synthetic**: IDRiD publishes neither. They are derived from a hash of the
-  `image_id` (eye: left/right, age: uniform 30-80) so they are the same on every run, and every
-  row has `metadata_synthetic = true`. Show that flag in the UI and say it in the talk.
-- `image_id` is `train_IDRiD_001` / `test_IDRiD_001`, because IDRiD reuses file names across its
-  two folders (different photos). All 516 are our external test set; `idrid_folder` only records
-  where the file came from.
+- **Metadata comes from the committed table** `data/splits/idrid/idrid_metadata_synthetic_v1.csv`
+  (`scripts/build_idrid_metadata.py`): `image_id` IDRID-I-0001..0516, `patient_id` and `age`
+  **synthetic** (flagged per row), `eye` **derived** from the optic-disc side (`eye_method`). The
+  script joins it to the image files and stops if a file is missing or a grade disagrees. Show
+  the synthetic flags in the UI and say it in the talk.
+- All 516 are our external test set; `source_folder` only records which IDRiD folder the file
+  came from (IDRiD reuses file names across its two folders).
 - Re-running is safe: files are upserted, and rows keep any predictions already written.
-- It also writes `data/idrid_metadata.csv` (the brief allows CSV), a fallback if Supabase is down.
+- The committed CSV is also the brief's "CSV is fine" fallback if Supabase is down.
 
 ### 3.3 Score all rows (writes predictions back)
 

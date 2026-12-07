@@ -101,6 +101,24 @@ per split, laterality (42,525 left / 42,524 right EyePACS images), and patients 
 EyePACS patients with both eyes, 2,033 with one). If age matters for the presentation, it is a stated
 limitation of the data, shared with the reference paper.
 
+### 4.1 IDRiD metadata table (synthetic patient id and age)
+
+`data/splits/idrid/idrid_metadata_synthetic_v1.csv` (516 rows, frozen with `SHA256SUMS`), built by
+`scripts/build_idrid_metadata.py` (`--verify` rebuilds it and checks it byte for byte):
+
+| Column | Source | Notes |
+|---|---|---|
+| `image_id` | assigned | `IDRID-I-0001`…`0516`, sorted by folder then file name; needed because file names repeat across the two folders |
+| `patient_id` | **synthetic** | `IDRID-P-0001`…; one patient per image, since the true pairing is unknown |
+| `eye` | **derived from the image** | optic-disc side (right of the image = right eye), cross-checked with the macula; all 516 reviewed on contact sheets, 4 detector errors corrected by hand (`eye_method = manual_review`). 265 left / 251 right |
+| `age` | **synthetic** | Normal(55, 10) clipped to 25–80, seed 42, independent of grade (mean 54.8, median 55) |
+| `source_folder`, `source_image` | IDRiD | mapping back to the original file |
+| `dr_grade`, `dme_risk` | IDRiD | ground truth |
+| `patient_id_synthetic`, `age_synthetic` | flags | always `True`, so the synthetic columns cannot be mistaken for data |
+
+The synthetic ages are for demos and pipeline tests only; they are not IDRiD demographics and must not be
+reported or analysed as such.
+
 ## 5. Unusable and poor-quality images
 
 **Correction:** the "black" and "noise" images mentioned earlier were not dataset images. They are the two

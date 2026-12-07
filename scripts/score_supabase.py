@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.download_data import load_idrid_records
+from scripts.upload_idrid_to_supabase import METADATA_CSV, load_catalog
 from src.inference import Predictor, load_image_bytes
 from src.metrics import N_CLASSES, confusion_counts, kappa_from_confusion
 from src.supabase_io import (
@@ -76,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--model-dir", type=Path, default=ROOT / "models/clean_v1_A_ce_512")
     ap.add_argument("--source", choices=["storage", "local"], default="storage")
     ap.add_argument("--idrid-dir", type=Path, default=ROOT / "data/idrid")
+    ap.add_argument("--metadata-csv", type=Path, default=METADATA_CSV)
     ap.add_argument("--bucket", default=DEFAULT_BUCKET)
     ap.add_argument("--table", default=DEFAULT_TABLE)
     ap.add_argument("--device", default="auto")
@@ -92,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{len(rows)} rows to score from '{args.table}' (source: {args.source}).")
     local = {}
     if args.source == "local":
-        local = {r["image_id"]: r["file_path"] for r in load_idrid_records(args.idrid_dir)}
+        local = {r["image_id"]: r["file_path"] for r in load_catalog(args.idrid_dir, args.metadata_csv)}
 
     true, pred = [], []
     for start in range(0, len(rows), args.batch_size):

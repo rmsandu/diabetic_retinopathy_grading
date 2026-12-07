@@ -6,12 +6,13 @@ What it does, per image (516 in total):
   2. downsizes the photo so its longest side is --max-side px (default 1024; originals are
      4288x2848, ~1-2 MB each) and re-encodes it as JPEG,
   3. uploads it to the storage bucket at idrid/<folder>/<IDRiD name>.jpg,
-  4. upserts one row into the table (supabase/schema.sql), with SYNTHETIC eye and age:
-     IDRiD publishes neither, so they are generated deterministically from the image_id and a
-     seed, and every row carries metadata_synthetic = true.
+  4. upserts one row into the table (supabase/schema.sql) with the metadata from the frozen
+     data/splits/idrid/idrid_metadata_synthetic_v1.csv (scripts/build_idrid_metadata.py):
+     image_id, patient_id (SYNTHETIC), eye (DERIVED from the optic-disc side), age (SYNTHETIC),
+     with the per-column synthetic flags carried over.
 
-It also writes the same table as CSV (--csv), which on its own satisfies the brief's
-"CSV or SQLite is fine" and is a fallback if Supabase is down during the demo.
+That committed CSV already satisfies the brief's "CSV or SQLite is fine" and is the fallback if
+Supabase is down during the demo; this script only adds the image paths and sizes.
 
 Usage (run where data/idrid is, e.g. the 4090 or the Mac):
     export SUPABASE_URL=https://<ref>.supabase.co
@@ -23,12 +24,11 @@ Usage (run where data/idrid is, e.g. the 4090 or the Mac):
 from __future__ import annotations
 
 import argparse
-import csv
-import hashlib
 import io
 import sys
 from pathlib import Path
 
+import pandas as pd
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,19 +38,45 @@ if str(ROOT) not in sys.path:
 from scripts.download_data import load_idrid_records
 from src.supabase_io import DEFAULT_BUCKET, DEFAULT_TABLE, get_client
 
-AGE_MIN, AGE_MAX = 30, 80  # synthetic ages: uniform over this range, NOT a real age distribution
-CSV_COLUMNS = [
-    "image_id", "dataset", "idrid_folder", "original_name", "eye", "age", "metadata_synthetic",
-    "true_grade", "dme_grade", "image_path", "width", "height",
-]
+METADATA_CSV = ROOT / "data/splits/idrid/idrid_metadata_synthetic_v1.csv"
+FOLDER_TO_SPLIT = {"a. Training Set": "train", "b. Testing Set": "test"}
 
 
-def synthetic_metadata(image_id: str, seed: int = 42) -> dict:
-    """Deterministic fake eye/age: the same image_id and seed always give the same values."""
-    digest = hashlib.sha256(f"{seed}:{image_id}".encode()).digest()
-    eye = "left" if digest[0] % 2 == 0 else "right"
-    age = AGE_MIN + int.from_bytes(digest[1:3], "big") % (AGE_MAX - AGE_MIN + 1)
-    return {"eye": eye, "age": age, "metadata_synthetic": True}
+def load_catalog(idrid_dir: Path, metadata_csv: Path = METADATA_CSV) -> list[dict]:
+    """Join the frozen metadata table with the image files found by load_idrid_records.
+
+    Each returned dict is one table row plus "file_path" (local original). Fails loudly if a
+    metadata row has no image or the grades disagree, so a wrong join cannot reach the database.
+    """
+    meta = pd.read_csv(metadata_csv)
+    files = {
+        (r["split"], r["image_id"].split("_", 1)[1]): r for r in load_idrid_records(idrid_dir)
+    }
+    rows = []
+    for m in meta.itertuples(index=False):
+        key = (FOLDER_TO_SPLIT[m.source_folder], m.source_image)
+        rec = files.get(key)
+        if rec is None:
+            raise FileNotFoundError(f"No image for {m.image_id} ({m.source_folder}/{m.source_image})")
+        if int(rec["dr_grade"]) != int(m.dr_grade):
+            raise ValueError(f"Grade mismatch for {m.image_id}: CSV {m.dr_grade}, IDRiD {rec['dr_grade']}")
+        rows.append({
+            "image_id": m.image_id,
+            "patient_id": m.patient_id,
+            "dataset": "IDRiD",
+            "source_folder": m.source_folder,
+            "source_image": m.source_image,
+            "eye": m.eye,
+            "eye_method": m.eye_method,
+            "age": int(m.age),
+            "patient_id_synthetic": bool(m.patient_id_synthetic),
+            "age_synthetic": bool(m.age_synthetic),
+            "true_grade": int(m.dr_grade),
+            "dme_grade": int(m.dme_risk),
+            "image_path": f"idrid/{m.image_id}.jpg",
+            "file_path": rec["file_path"],
+        })
+    return rows
 
 
 def resize_jpeg(path: str | Path, max_side: int, quality: int = 92) -> tuple[bytes, int, int]:
@@ -60,22 +86,6 @@ def resize_jpeg(path: str | Path, max_side: int, quality: int = 92) -> tuple[byt
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=quality, optimize=True)
         return buf.getvalue(), img.width, img.height
-
-
-def build_row(rec: dict, width: int, height: int, seed: int) -> dict:
-    original_name = rec["image_id"].split("_", 1)[1]  # "train_IDRiD_001" -> "IDRiD_001"
-    return {
-        "image_id": rec["image_id"],
-        "dataset": "IDRiD",
-        "idrid_folder": rec["split"],
-        "original_name": original_name,
-        **synthetic_metadata(rec["image_id"], seed),
-        "true_grade": rec["dr_grade"],
-        "dme_grade": rec["dme_grade"],
-        "image_path": f"idrid/{rec['split']}/{original_name}.jpg",
-        "width": width,
-        "height": height,
-    }
 
 
 def ensure_bucket(client, bucket: str, public: bool) -> None:
@@ -91,21 +101,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bucket", default=DEFAULT_BUCKET)
     ap.add_argument("--table", default=DEFAULT_TABLE)
     ap.add_argument("--max-side", type=int, default=1024)
-    ap.add_argument("--seed", type=int, default=42, help="seed for the synthetic eye/age")
+    ap.add_argument("--metadata-csv", type=Path, default=METADATA_CSV)
     ap.add_argument("--public-bucket", action="store_true",
                     help="create the bucket as public (fine for open IDRiD data, not for patients)")
-    ap.add_argument("--csv", type=Path, default=ROOT / "data/idrid_metadata.csv")
     ap.add_argument("--limit", type=int, default=0, help="only the first N images (testing)")
-    ap.add_argument("--dry-run", action="store_true", help="resize + CSV only, no Supabase calls")
+    ap.add_argument("--dry-run", action="store_true", help="join + resize only, no Supabase calls")
     args = ap.parse_args(argv)
 
-    records = load_idrid_records(args.idrid_dir)
-    if not records:
-        print(f"No IDRiD records under {args.idrid_dir}. Run scripts/download_data.py first.")
-        return 1
+    records = load_catalog(args.idrid_dir, args.metadata_csv)
     if args.limit:
         records = records[: args.limit]
-    print(f"{len(records)} IDRiD images found under {args.idrid_dir}.")
+    print(f"{len(records)} IDRiD images joined with {args.metadata_csv.name}.")
 
     client = None if args.dry_run else get_client()
     if client is not None:
@@ -114,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[dict] = []
     for i, rec in enumerate(records, 1):
         data, w, h = resize_jpeg(rec["file_path"], args.max_side)
-        row = build_row(rec, w, h, args.seed)
+        row = {k: v for k, v in rec.items() if k != "file_path"} | {"width": w, "height": h}
         if client is not None:
             client.storage.from_(args.bucket).upload(
                 row["image_path"], data, {"content-type": "image/jpeg", "upsert": "true"}
@@ -128,12 +134,6 @@ def main(argv: list[str] | None = None) -> int:
             client.table(args.table).upsert(rows[start : start + 100]).execute()
         print(f"Upserted {len(rows)} rows into '{args.table}'.")
 
-    args.csv.parent.mkdir(parents=True, exist_ok=True)
-    with args.csv.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=CSV_COLUMNS)
-        writer.writeheader()
-        writer.writerows(rows)
-    print(f"Wrote {args.csv} ({len(rows)} rows; eye and age are SYNTHETIC).")
     return 0
 
 

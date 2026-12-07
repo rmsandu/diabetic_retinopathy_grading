@@ -166,35 +166,68 @@ def make_fake_idrid(root: Path, n_train=3, n_test=2) -> None:
                 w.writerow([name, i % 5, i % 3])
 
 
-def test_synthetic_metadata_is_deterministic_and_in_range():
-    from scripts.upload_idrid_to_supabase import AGE_MAX, AGE_MIN, synthetic_metadata
+def write_fake_metadata(path: Path, n_train=3, n_test=2, bad_grade_for=None) -> None:
+    """Same columns as data/splits/idrid/idrid_metadata_synthetic_v1.csv."""
+    cols = ["image_id", "patient_id", "eye", "age", "source_folder", "source_image", "dr_grade",
+            "dme_risk", "eye_method", "patient_id_synthetic", "age_synthetic"]
+    rows, k = [], 0
+    for folder, n in [("a. Training Set", n_train), ("b. Testing Set", n_test)]:
+        for i in range(1, n + 1):
+            k += 1
+            iid = f"IDRID-I-{k:04d}"
+            grade = (i % 5 + 1) % 5 if iid == bad_grade_for else i % 5
+            rows.append([iid, f"IDRID-P-{k:04d}", "left" if k % 2 else "right", 40 + k, folder,
+                         f"IDRiD_{i:03d}", grade, i % 3, "auto_optic_disc", True, True])
+    with path.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        w.writerows(rows)
 
-    a = synthetic_metadata("train_IDRiD_001")
-    assert a == synthetic_metadata("train_IDRiD_001")
-    assert a["metadata_synthetic"] is True
-    metas = [synthetic_metadata(f"test_IDRiD_{i:03d}") for i in range(200)]
-    assert {m["eye"] for m in metas} == {"left", "right"}
-    assert all(AGE_MIN <= m["age"] <= AGE_MAX for m in metas)
+
+def test_catalog_joins_metadata_and_files(tmp_path):
+    from scripts.upload_idrid_to_supabase import load_catalog
+
+    make_fake_idrid(tmp_path / "idrid")
+    write_fake_metadata(tmp_path / "meta.csv")
+    rows = load_catalog(tmp_path / "idrid", tmp_path / "meta.csv")
+    assert [r["image_id"] for r in rows] == [f"IDRID-I-{k:04d}" for k in range(1, 6)]
+    r = rows[4]  # test folder, IDRiD_002
+    assert r["source_image"] == "IDRiD_002" and "Testing" in r["file_path"]
+    assert r["true_grade"] == 2 and r["age_synthetic"] is True and r["eye"] in ("left", "right")
+
+    write_fake_metadata(tmp_path / "bad.csv", bad_grade_for="IDRID-I-0002")
+    with pytest.raises(ValueError, match="Grade mismatch"):
+        load_catalog(tmp_path / "idrid", tmp_path / "bad.csv")
+
+
+def test_catalog_matches_committed_metadata_columns():
+    meta = REPO / "data/splits/idrid/idrid_metadata_synthetic_v1.csv"
+    if not meta.exists():
+        pytest.skip("metadata CSV not in this checkout")
+    header = meta.read_text().splitlines()[0].split(",")
+    for col in ["image_id", "patient_id", "eye", "age", "source_folder", "source_image",
+                "dr_grade", "dme_risk", "eye_method", "patient_id_synthetic", "age_synthetic"]:
+        assert col in header
 
 
 def test_upload_script_with_fake_supabase(tmp_path, monkeypatch):
     import scripts.upload_idrid_to_supabase as up
 
     make_fake_idrid(tmp_path / "idrid")
+    write_fake_metadata(tmp_path / "meta.csv")
     fake = FakeSupabase()
     monkeypatch.setattr(up, "get_client", lambda: fake)
-    out_csv = tmp_path / "meta.csv"
-    rc = up.main(["--idrid-dir", str(tmp_path / "idrid"), "--csv", str(out_csv), "--max-side", "512"])
+    rc = up.main(["--idrid-dir", str(tmp_path / "idrid"), "--metadata-csv", str(tmp_path / "meta.csv"),
+                  "--max-side", "512"])
     assert rc == 0
     rows = fake.db["fundus_images"]
-    assert set(rows) == {f"train_IDRiD_00{i}" for i in (1, 2, 3)} | {"test_IDRiD_001", "test_IDRiD_002"}
-    r = rows["test_IDRiD_002"]
-    assert r["image_path"] == "idrid/test/IDRiD_002.jpg" and r["idrid_folder"] == "test"
-    assert r["true_grade"] == 2 and r["metadata_synthetic"] is True
+    assert set(rows) == {f"IDRID-I-{k:04d}" for k in range(1, 6)}
+    r = rows["IDRID-I-0005"]
+    assert r["image_path"] == "idrid/IDRID-I-0005.jpg" and r["source_folder"] == "b. Testing Set"
+    assert r["true_grade"] == 2 and r["patient_id_synthetic"] is True and "file_path" not in r
     assert max(r["width"], r["height"]) == 512
     assert set(fake.storage.objects) == {row["image_path"] for row in rows.values()}
     assert fake.storage.buckets == ["fundus-images"]
-    assert len(list(csv.DictReader(out_csv.open()))) == 5
 
 
 # ---------- predictor -----------------------------------------------------------------------
@@ -270,16 +303,16 @@ def test_cors_allows_lovable_and_blocks_others(api_client):
 def test_predict_storage_reads_and_saves(api_client, monkeypatch):
     c, main = api_client
     fake = FakeSupabase()
-    fake.storage.objects["idrid/test/IDRiD_001.jpg"] = jpeg_bytes(fundus_like())
-    fake.table("fundus_images").upsert([{"image_id": "test_IDRiD_001", "pred_grade": None}]).execute()
+    fake.storage.objects["idrid/IDRID-I-0001.jpg"] = jpeg_bytes(fundus_like())
+    fake.table("fundus_images").upsert([{"image_id": "IDRID-I-0001", "pred_grade": None}]).execute()
     monkeypatch.setattr(main, "get_client", lambda: fake)
     monkeypatch.setattr(main, "supabase_configured", lambda: True)
 
-    r = c.post("/predict/storage", json={"image_path": "idrid/test/IDRiD_001.jpg",
-                                         "image_id": "test_IDRiD_001", "save": True})
+    r = c.post("/predict/storage", json={"image_path": "idrid/IDRID-I-0001.jpg",
+                                         "image_id": "IDRID-I-0001", "save": True})
     assert r.status_code == 200, r.text
     assert r.json()["saved"] is True
-    row = fake.db["fundus_images"]["test_IDRiD_001"]
+    row = fake.db["fundus_images"]["IDRID-I-0001"]
     assert row["pred_grade"] == r.json()["pred_grade"] and row["model_version"]
     assert c.post("/predict/storage", json={"image_path": "missing.jpg"}).status_code == 404
     assert c.post("/predict/storage", json={"image_path": "../etc/passwd"}).status_code == 400
@@ -291,9 +324,9 @@ def test_batch_scorer_writes_back(tiny_model_dir, monkeypatch, capsys):
     fake = FakeSupabase()
     rows = []
     for i in range(3):
-        path = f"idrid/test/IDRiD_00{i}.jpg"
+        path = f"idrid/IDRID-I-000{i}.jpg"
         fake.storage.objects[path] = jpeg_bytes(fundus_like(i))
-        rows.append({"image_id": f"test_IDRiD_00{i}", "image_path": path, "true_grade": i})
+        rows.append({"image_id": f"IDRID-I-000{i}", "image_path": path, "true_grade": i})
     fake.table("fundus_images").upsert(rows).execute()
     monkeypatch.setattr(sc, "get_client", lambda: fake)
 
