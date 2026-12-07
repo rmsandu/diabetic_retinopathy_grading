@@ -30,6 +30,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from PIL import UnidentifiedImageError
 from pydantic import BaseModel, Field
 
+from api.data import router as data_router
+from api.db import init_engine
 from src.constants import ICDR_DESCRIPTIONS, ICDR_LABELS
 from src.inference import Predictor, load_image_bytes
 from src.supabase_io import download_image, get_client, supabase_configured, write_prediction
@@ -53,26 +55,37 @@ async def lifespan(app: FastAPI):
     if os.environ.get("TORCH_THREADS"):
         torch.set_num_threads(int(os.environ["TORCH_THREADS"]))
     state["predictor"] = Predictor.load()
+    app.state.predictor = state["predictor"]
+    init_engine()
     log.info("Loaded %s on %s", state["predictor"].model_version, state["predictor"].device)
     yield
     state.clear()
 
 
-app = FastAPI(title="DR grading API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="DR grading API", version="0.2.0", lifespan=lifespan)
+app.include_router(data_router)
 _origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
     allow_origin_regex=os.environ.get("CORS_ORIGIN_REGEX", DEFAULT_ORIGIN_REGEX),
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
     allow_headers=["*"],
 )
 
 
-def check_api_key(x_api_key: str | None = Header(default=None)) -> None:
+def check_api_key(
+    x_api_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> None:
+    """If API_KEY is set, /predict needs it as X-API-Key or as "Authorization: Bearer <key>"
+    (the second form is what the Lovable app's scoring function sends)."""
     expected = os.environ.get("API_KEY")
-    if expected and x_api_key != expected:
-        raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key header.")
+    if not expected:
+        return
+    bearer = authorization.split(" ", 1)[1] if authorization and " " in authorization else None
+    if expected not in (x_api_key, bearer):
+        raise HTTPException(status_code=401, detail="Missing or wrong API key.")
 
 
 def predictor() -> Predictor:
@@ -84,6 +97,7 @@ def respond(pred: dict, **extra) -> dict:
     return {
         **extra,
         **pred,
+        "grade": grade,  # alias read by the Lovable app ({grade, confidence, model_version})
         "grade_description": ICDR_DESCRIPTIONS[grade] if grade is not None else None,
         "disclaimer": DISCLAIMER,
     }
