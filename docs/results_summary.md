@@ -1,4 +1,4 @@
-# SwinV2-tiny DR Grading — Results Summary (2026-12-05, clean-split and 512 px results added 2026-12-06)
+# SwinV2-tiny DR Grading — Results Summary (2026-12-05, clean-split and 512 px results added 2026-12-06, paper recipe 2026-12-07)
 
 Summary of the first training/evaluation cycle on the `gpu-swin-training` branch: dataset audit, smoke test,
 two full training runs (unweighted vs `sqrt`-weighted cross-entropy), evaluation with bootstrap confidence
@@ -41,6 +41,13 @@ intervals, and a side-by-side comparison with the reference paper:
     (overfitting). It shifts the operating point towards minority recall (balanced accuracy +4 points on val) at
     the cost of kappa and referable sensitivity, and is worse on IDRiD (QWK 0.815 → 0.780, referable sensitivity
     0.898 → 0.789). By the pre-registered rule **15 epochs stays**; the paper's 100 epochs is not justified here.
+11. **The paper's exact recipe reproduces its number, and the number is the shortcut
+    ([§13](#13-paper-recipe-100-epochs-2026-12-07)).** Full provided train folder, 100 epochs, no deviations: best
+    val balanced accuracy **70.9%** (epoch 4; paper 69.6%), or 67.9% at the best-standard-accuracy epoch (91);
+    both within 2 points. The same checkpoint scores 59.8% on the provided test folder, 56–57% on original
+    photos (val and test), and is the **worst model so far on IDRiD** (QWK 0.716 vs 0.765 leaky 30k, 0.815 clean
+    512 px; Mild NPDR recall 0.08). Epochs 5–100 memorise the training set (train CE 0.0009, val CE 0.57 → 2.84)
+    while val QWK stays flat at ~0.85.
 
 ---
 
@@ -608,11 +615,110 @@ Test and IDRiD were scored once, for the record:
 4. Caveat: one seed per configuration; the val QWK difference is far inside seed noise, but the IDRiD
    referable-sensitivity loss is large (−11 points, CI excludes 0).
 
+## 13. Paper recipe, 100 epochs (2026-12-07)
+
+**Setup.** `--recipe paper` with no deviations (GPU guide, paper sanity checks, check 2): provided EAM
+train/val folders, all 115,241 train files (incl. augmented copies), 256 px, no augmentation, unweighted CE,
+AdamW 4e-4, wd 0.05, cosine with 10% warmup over 100 epochs, clip 1.0, effective batch 256, bf16, seed 42, no
+early stopping, checkpoint = best val balanced accuracy. Check 1 (dataset version) passed 12/12 beforehand.
+Ran uninterrupted in 7.0 h (~252 s/epoch). W&B: `paper-recipe-e100` (piq23cu7) / `paper-recipe-e100-eval`
+(wq00ygug). Only the selected checkpoint (epoch 4) is saved; epochs 91 and 100 have validation metrics only.
+
+**Learning curve (EAM val, all 14,227 files; "orig" = the 9,237 original photos).**
+
+| Epochs | LR phase | Train CE | Val CE | Val bal. acc mean (SD) | Val bal. acc max | Val QWK | Orig bal. acc |
+|---|---|---|---|---|---|---|---|
+| 1–10 | warm-up | 0.90 → 0.24 | 0.57 (ep 2) → 0.83 | 0.679 (0.027) | **0.709** (ep 4) | 0.79–0.86 | 0.518 |
+| 11–30 | peak, cosine | 0.22 → 0.06 | 0.8 → 1.2 | 0.664 (0.015) | 0.691 | 0.81–0.85 | 0.507 |
+| 31–60 | cosine | 0.05 → 0.012 | 1.2 → 1.7 | 0.654 (0.014) | 0.677 | 0.83–0.85 | 0.504 |
+| 61–100 | annealing | 0.012 → 0.0009 | 1.7 → 2.84 | 0.662 (0.010) | 0.679 (ep 91) | 0.84–0.86 | 0.506 |
+
+Validation CE is lowest at epoch 2 and rises 5× while training accuracy reaches 99.97%: the full training
+folder is memorised, as the 30k subset was (§4.2). Val QWK is flat (0.856 at epoch 2, 0.857 at epoch 100), and so
+is originals-only balanced accuracy (~0.51). Only 3 of 100 epochs (3, 4, 6, all in warm-up) exceed the paper's
+69.61%.
+
+**Check 2: paper match (EAM val, all files, epoch chosen on val as in the paper).**
+
+| Selection rule | Epoch | Val bal. acc | Gap to 69.61% | Val acc | Macro F1 | Macro AUROC | QWK | Orig bal. acc |
+|---|---|---|---|---|---|---|---|---|
+| Best balanced accuracy (saved checkpoint) | 4 | **70.88%** | +1.3 pp | 76.6% | 0.695 | 0.928 | 0.849 | 56.5% |
+| Best standard accuracy | 91 | **67.86%** | −1.7 pp | 80.1% | 0.711 | 0.920 | 0.857 | 52.1% |
+| Paper SwinV2-tiny | — | 69.61% | — | — | 0.702 | 0.920 | — | — |
+| Leaky run 1 (30k subset, 15 ep., best QWK, §4) | 13 | 69.43% | −0.2 pp | 78.7% | 0.709 | 0.923 | 0.847 | 52.4% |
+
+Both selection rules land within the ±2 pp tolerance, and the paper's 69.61% sits between them. The epoch-to-epoch
+SD of val balanced accuracy (1.0–2.7 pp) is as large as the gap to the paper, so the best-epoch number depends
+on which noisy epoch is picked; 4× more data and 6.7× more epochs did not move it beyond that noise.
+
+**Check 3: shortcut test** (`scripts/shortcut_test.py`, balanced accuracy / QWK; recall grade 0–4).
+
+| Subset | Paper recipe, epoch 4 | Leaky run 1 (§4) |
+|---|---|---|
+| Val, all (n = 14,227) | 0.708 / 0.848 · 0.88 / 0.65 / 0.68 / 0.79 / 0.55 | 0.694 / 0.847 · 0.95 / 0.65 / 0.60 / 0.55 / 0.72 |
+| Val, originals (9,237) | 0.567 / 0.722 · 0.88 / **0.17** / 0.63 / 0.72 / 0.44 | 0.524 / 0.731 · 0.95 / 0.14 / 0.55 / 0.38 / 0.59 |
+| Val, augmented copies (4,990) | 0.725 / 0.773 · — / 0.81 / 0.72 / 0.80 / 0.57 | 0.696 / 0.742 · — / 0.83 / 0.65 / 0.57 / 0.74 |
+| Test, all (14,201) | 0.598 / 0.826 · 0.89 / 0.44 / 0.35 / 0.73 / 0.58 | 0.596 / 0.832 · 0.96 / 0.52 / 0.28 / 0.46 / 0.76 |
+| Test, originals (9,252) | 0.560 / 0.728 · 0.89 / **0.14** / 0.66 / 0.65 / 0.47 | 0.525 / 0.729 · 0.96 / 0.17 / 0.52 / 0.35 / 0.62 |
+| Test, augmented copies (4,949) | 0.482 / 0.690 · — / 0.54 / **0.03** / 0.75 / 0.61 | 0.485 / 0.709 · — / 0.64 / 0.04 / 0.47 / 0.79 |
+| All → originals, val / test | −14.1 / −3.8 pp | −17.0 / −7.1 pp |
+
+The shortcut is unchanged by the full recipe: augmented val copies score higher than originals (0.725 vs 0.567),
+grade 0 is never augmented, and augmented Moderate NPDR test copies (`-HBF`, a grade-3 augmentation type in
+train) are recognised 3% of the time. Mild NPDR on real photos stays at 0.14–0.17. Val and test agree only on
+originals (0.567 vs 0.560); on all files val overstates test by 11 points.
+
+**Held-out cohorts** (evaluate_model; 95% CIs from 2,000 image resamples; temperature fitted on provided val).
+EAM test here is the provided folder, which leaks patients and photos from train (§1); the clean models are
+scored on the clean test split, a different set. IDRiD is the only cohort common to all models.
+
+| Metric | Leaky run 1 (30k, 15 ep.) | **Paper recipe (epoch 4)** | Clean A 256 px (§9) | Clean A 512 px, selected (§11) |
+|---|---|---|---|---|
+| EAM test QWK | 0.832 [0.825, 0.839] | 0.826 [0.820, 0.833] | 0.785 (clean test) | 0.808 (clean test) |
+| EAM test balanced acc. | 0.596 | 0.598 [0.589, 0.608] | 0.538 | 0.562 |
+| EAM test kappa | 0.559 | 0.527 [0.517, 0.537] | 0.631 | 0.670 |
+| EAM test referable sens. / spec. | 0.680 / 0.949 | 0.809 / **0.878** | 0.751 / 0.972 | 0.813 / 0.961 |
+| Temperature / EAM test ECE | 4.17 / 0.088 | 1.26 / 0.066 | 1.24 / 0.016 | 1.05 / 0.013 |
+| **IDRiD QWK** | 0.765 [0.720, 0.803] | **0.716** [0.667, 0.756] | 0.778 [0.734, 0.815] | **0.815** [0.780, 0.845] |
+| IDRiD balanced acc. | 0.492 | **0.427** [0.387, 0.468] | 0.518 | 0.543 |
+| IDRiD kappa / macro F1 | 0.411 / 0.475 | 0.410 / 0.435 | 0.469 / 0.502 | 0.492 / 0.524 |
+| IDRiD referable sens. / spec. | 0.855 / 0.933 | 0.923 / **0.777** | 0.910 / 0.907 | 0.898 / 0.943 |
+| IDRiD referable AUROC | 0.954 | 0.961 | 0.973 | 0.977 |
+| IDRiD recall grade 0–4 | 0.67 / 0.44 / 0.68 / 0.25 / 0.42 | 0.70 / **0.08** / 0.78 / 0.39 / 0.19 | 0.76 / 0.48 / 0.82 / 0.20 / 0.32 | 0.77 / 0.52 / 0.80 / 0.22 / 0.40 |
+
+**Findings**
+
+1. **Reproduction succeeded.** With the paper's data, recipe and metric (balanced accuracy), we land within
+   ±2 pp of 69.61% under either selection rule (70.9% / 67.9%). Our pipeline is not the reason the clean-split
+   numbers are lower.
+2. **The paper's number is a validation-set artefact.** The same checkpoint drops 11 points from val to the
+   provided test folder (70.8% → 59.8%) and 14 points to the original photos of val (56.7%). Val and test agree
+   only on originals. The headline 69.6% is carried by the augmented copies (36% of files) and by selecting the
+   best of 100 noisy epochs on the reporting set.
+3. **The 100-epoch schedule adds nothing.** The best checkpoint is from the warm-up (epoch 4, LR at 40% of
+   peak). Afterwards the model memorises the 115k training files and every EAM val metric is flat or slightly
+   lower; this matches the 30-epoch result on the clean split (§12).
+4. **Full data + 100 epochs vs the 30k / 15-epoch leaky run.** Same EAM QWK (test 0.826 vs 0.832), slightly
+   higher balanced accuracy on originals (+3.5 pp test), lower kappa. Selecting on balanced accuracy picks the
+   epoch tilted most towards minority grades (Severe NPDR recall 0.73 vs 0.46 on test; No DR 0.89 vs 0.96;
+   referable specificity 0.949 → 0.878).
+5. **Worst external generalisation of all models.** IDRiD QWK 0.716, 0.10 below the selected clean model
+   (non-overlapping CIs), balanced accuracy 0.43 vs 0.54. Mild NPDR collapses to 0.08 (15 of 25 predicted No DR),
+   PDR to 0.19 (48 of 62 predicted Moderate/Severe), and referable specificity falls to 0.78. The leaky,
+   augmentation-shortcut training data does not transfer, regardless of how long it is trained.
+6. **For the presentation:** the clean-split model at 512 px (§11) remains the selected model; this run is the
+   evidence that (a) our implementation reproduces the paper and (b) the gap between 69.6% and our ~54–56%
+   clean balanced accuracy comes from the data split and augmentation shortcut, not from the recipe.
+
+**Caveats.** One seed. The epoch-4 checkpoint is selected on the same val set it is reported on (as in the
+paper). The provided test folder leaks patients and source photos from train, so its numbers are optimistic
+even on originals. Epoch-91/100 weights were not saved, so the best-accuracy epoch has no test/IDRiD numbers.
+
 ## Artefacts
 
 | Item | Location |
 |---|---|
-| Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce`, `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt`, `models/clean_v1_A_ce_512` (selected, epoch 11 of an interrupted 15-epoch run), `models/clean_v1_A_ce_512_e30` (30 epochs, not selected) |
+| Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce`, `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt`, `models/clean_v1_A_ce_512` (selected, epoch 11 of an interrupted 15-epoch run), `models/clean_v1_A_ce_512_e30` (30 epochs, not selected); paper recipe: `models/paper_recipe_e100` (epoch 4 of 100; `paper_match_summary.json`, `shortcut_test.json/.png`, `eval_summary.json`) |
 | Evaluation summary | `models/swinv2_dr_ce/eval_summary.json`, `calibration.json`, confusion/reliability PNGs |
 | Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log`; `models/clean_{A_ce,B_ce_sqrt,C_focal_sqrt}.log`, `models/clean_eval_*.log` |
 | Paired comparison | `models/clean_v1_comparison/paired.json` (loss options), `models/clean_v1_resolution/paired.json` (A, B, A 512 px 15 and 30 epochs) (`scripts/compare_runs.py`) |
