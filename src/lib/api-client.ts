@@ -2,11 +2,12 @@
  * Client for the workbench backend (FastAPI + PostgreSQL, repo rmsandu/diabetic_retinopathy_grading).
  * Replaces the Supabase client: the same backend runs on a laptop, a hospital server or the cloud.
  *
- * VITE_API_URL sets the backend address (default http://localhost:8080).
+ * VITE_API_URL sets the backend address. Default "/api": the UI is served by the backend itself
+ * (one URL, e.g. Cloud Run or http://localhost:8080). For `vite dev`, set VITE_API_URL=http://localhost:8080/api.
  * The session token lives in localStorage, so it survives reloads; it expires after 12 hours.
  */
 
-export const API_URL = (import.meta.env["VITE_API_URL"] ?? "http://localhost:8080").replace(/\/$/, "");
+export const API_URL = (import.meta.env["VITE_API_URL"] ?? "/api").replace(/\/$/, "");
 const TOKEN_KEY = "dr_workbench_token";
 
 export interface SessionUser {
@@ -41,7 +42,10 @@ export function onAuthChange(listener: Listener): () => void {
 }
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -62,7 +66,8 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (res.status === 401 && token) setToken(null);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const detail = typeof body?.detail === "string" ? body.detail : `Request failed (${res.status})`;
+    const detail =
+      typeof body?.detail === "string" ? body.detail : `Request failed (${res.status})`;
     throw new ApiError(res.status, detail);
   }
   return (await res.json()) as T;
@@ -74,7 +79,10 @@ interface AuthResponse {
 }
 
 export async function signIn(email: string, password: string): Promise<SessionUser> {
-  const r = await apiFetch<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
+  const r = await apiFetch<AuthResponse>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
   setToken(r.token);
   return r.user;
 }
@@ -88,7 +96,34 @@ export async function signUp(email: string, password: string, fullName = ""): Pr
   return r.user;
 }
 
+/** Exchange a Google Identity Services ID token for a workbench session (verified server-side). */
+export async function signInWithGoogle(credential: string): Promise<SessionUser> {
+  const r = await apiFetch<AuthResponse>("/auth/google", {
+    method: "POST",
+    body: JSON.stringify({ credential }),
+  });
+  setToken(r.token);
+  return r.user;
+}
+
+export interface AuthConfig {
+  googleClientId: string | null;
+  passwordSignup: boolean;
+}
+
+export async function fetchAuthConfig(): Promise<AuthConfig> {
+  try {
+    return await apiFetch<AuthConfig>("/config");
+  } catch {
+    return { googleClientId: null, passwordSignup: false };
+  }
+}
+
 export function signOut(): void {
+  const g = (
+    window as unknown as { google?: { accounts?: { id?: { disableAutoSelect?: () => void } } } }
+  ).google;
+  g?.accounts?.id?.disableAutoSelect?.();
   setToken(null);
 }
 
