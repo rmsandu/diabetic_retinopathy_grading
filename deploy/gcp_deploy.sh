@@ -101,11 +101,13 @@ gcloud run deploy "$SERVICE" --image "$IMAGE" "${COMMON[@]}" \
   --set-env-vars "$ENV_VARS"
 
 echo "== Import job (loads IDRiD from gs://$BUCKET/idrid-raw, see deploy/gcp_import.sh)"
+# Photos, label CSVs and the synthetic-ID metadata CSV all come from the bucket (gcp_import.sh
+# uploads them together and passes the same --args when it runs the job).
 gcloud run jobs deploy dr-import --image "$IMAGE" "${COMMON[@]}" \
   --set-cloudsql-instances "$CONN" --memory 4Gi --cpu 2 --task-timeout 3600 --max-retries 0 \
   --add-volume "name=raw,type=cloud-storage,bucket=${BUCKET},readonly=true" \
   --add-volume-mount "volume=raw,mount-path=/raw" \
-  --command python --args "scripts/import_idrid_to_db.py,--idrid-dir,/raw/idrid-raw,--eam-dir,/raw/eam-raw,--score,--device,cpu"
+  --command python --args "scripts/import_idrid_to_db.py,--idrid-dir,/raw/idrid-raw,--metadata-csv,/raw/idrid-raw/idrid_metadata_synthetic_v1.csv,--eam-dir,/raw/eam-raw,--score,--device,cpu"
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')
 echo
