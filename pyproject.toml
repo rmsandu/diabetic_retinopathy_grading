@@ -38,6 +38,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "real_model: needs the trained weights and IDRiD (skipped where they are missing, e.g. CI)",
+]
 
 [tool.ruff]
 line-length = 100

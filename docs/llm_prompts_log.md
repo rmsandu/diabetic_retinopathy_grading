@@ -398,3 +398,39 @@ python3 scripts/log_prompt.py \
 - **Modified:** web/ rebuilt with npx vite build --config vite.static.config.ts and copied the same way as deploy/build_web.sh, because bun is not installed here.
 - **Discarded:** Removing unused packages from package.json: needs bun to rewrite bun.lock, and build_web.sh uses --frozen-lockfile. Deleting scripts/upload_idrid_to_supabase.py and score_supabase.py: they exist on gpu-swin-training already, so deleting them would add files to this PR; separate cleanup.
 - **Notes:** tsc clean, vitest 15 passed, static build OK and all assets referenced by _shell.html present. eslint: 60 prettier-format errors remain in kept files (441 before, mostly in deleted files).
+
+### Entry 044 — 2026-12-08T10:22:54+01:00
+- **Phase:** Phase 2 - Serving (pre-deploy cleanup)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `before I deploy to google cloud clean up anything else unnecessary`
+- **Adopted:** Branch cleanup-before-deploy from gpu-swin-training (after PR 8). Removed the Supabase/Lovable serving path: src/supabase_io.py, scripts/upload_idrid_to_supabase.py, scripts/score_supabase.py, scripts/check_ai_scores.py (read Lovable CSV exports), POST /predict/storage and supabase_configured in /health, the supabase package in requirements-serve.txt, Lovable domains in the default CORS regex (now localhost only; the UI is same-origin), 8 Supabase/upload tests, docs/.gitkeep and scripts/.gitkeep. The helpers the IDRiD import still needs (load_catalog, resize_jpeg, file_sha256, drop_content_duplicates) moved to scripts/idrid_catalog.py; agreement() moved into import_idrid_to_db.py. New test for the duplicate drop (replaces the upload test that covered it).
+- **Modified:** Kept POST /predict (model API, documented, tested) and its 'grade' alias. Lovable mentions in api/ docstrings and local_stack_guide section 6 kept as history.
+- **Discarded:** Training/evaluation scripts, run logs and reports under models/ and reports/: they are the case-study record, not deployment cruft (the Docker/gcloud ignore files are allowlists, so they never reach the image).
+- **Notes:** Full pytest: 134 passed, run without the supabase package installed. ruff clean on changed files.
+
+### Entry 045 — 2026-12-08T10:53:47+01:00
+- **Phase:** Phase 2 - Serving (pre-deploy tests + CI)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `yes write all of the tests. set up github actions workflow if necessary. review code until all tests pass`
+- **Adopted:** On cleanup-before-deploy: (1) container: CI builds the Cloud Run image with a tiny random-weights model (tests/tiny_model.py, also used by the test fixture), checks it refuses to start without SECRET_KEY, starts it on PostgreSQL with sign-up closed and runs scripts/smoke_test.py; tests/test_deploy.py runs the same smoke script against a real uvicorn process locally. (2) PostgreSQL: CI runs tests/test_data_api.py on Postgres 16; checked locally on an embedded Postgres 16 (pgserver). (3) gcp_deploy.sh ends with scripts/smoke_test.py against the service URL. (4) api/security.check_secret_key: refuses to start on Cloud Run (K_SERVICE) or with REQUIRE_SECRET_KEY=1 (set in the Dockerfile) when SECRET_KEY is missing, < 32 chars or the dev key; tests. (5) admin upload: split must match [A-Za-z0-9_-]{1,32}; test. (6) refused photo blinded for a clinician until graded; (7) expired token, expired/other-image link, token signed with another key; (8) backend-UI contract: frontend/src/test/fixtures/workbench.json written by pytest (shape compare) and read by frontend/src/test/backend-contract.test.tsx (required keys typed against the UI interfaces, so tsc fails on drift; render + CSV); (9) tests/test_real_model.py (marker real_model): served predictor on 516 IDRiD photos within 0.01 of eval_summary.json; passes on the 4090 (74 s). GitHub Actions .github/workflows/ci.yml: backend, frontend (tsc, vitest, web/ freshness check), docker. Serving guide section 'Tests and checks'.
+- **Modified:** CI triggers on push only (a PR shows its head commit's checks) to avoid double runs on a private repo. web/ freshness check ignores _shell.html (build timestamp) and BUILD_INFO. Smoke test only tries a sign-up when the service reports it closed, so it never creates an account on a live service.
+- **Discarded:** ESLint in CI: 60 Prettier formatting errors remain in kept frontend files; formatting the UI is a separate change. Running the real-model test in CI: the weights are not in git.
+- **Notes:** Local: pytest 149 passed (incl. real model), data API 23 passed on Postgres 16, vitest 20 passed, tsc clean (bun 1.4.5 and npm), actionlint clean. Docker not available in this WSL, so the docker job is verified on GitHub.
+
+### Entry 046 — 2026-12-08T13:28:59+01:00
+- **Phase:** Phase 2 - Serving (pre-deploy hardening)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `delete /predict first (after: why is /predict needed when I use /score to run the inference?)`
+- **Adopted:** Removed the public model route POST /predict from api/main.py with its API_KEY check, response helper and disclaimer. The workbench never called it; the model runs only inside the service, in the dr-import job and in POST /api/admin/score (admin only). Smoke test: --image/--api-key/--expect-grade removed; it now checks that /predict answers 404/405. CI docker job: model inference checked by running Predictor inside the built image on a sample photo. Tests: 4 /predict tests and the API-key test removed, new test that the route is gone; the CORS test uses /api/workbench. Serving and local-stack guides updated.
+- **Modified:** Chose deletion over keeping /predict behind an API key: it was a leftover of the Supabase design. A 1.5 MB, 98-megapixel upload raised peak memory from 0.8 to 1.9 GB on CPU (Cloud Run has 2 GiB), and its async handler ran the model on the event loop, blocking the workbench during each prediction.
+- **Discarded:** Option B (API key in Secret Manager) and D (model in a worker thread): not needed without the route. Option C (lower the 50-megapixel image limit for admin uploads) deferred to a separate change; only admins can upload.
+- **Notes:** pytest 146 passed (incl. real model on the 4090).
+
+### Entry 047 — 2026-12-08T13:34:35+01:00
+- **Phase:** Phase 2 - Serving (scoring for all users)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `everyone who is logged in should be able to score a photo they don't need to be an admin (clarified: 'Score only' — any signed-in user runs the AI on photos already in the system; upload stays admin-only; blinding kept)`
+- **Adopted:** POST /api/admin/score renamed to POST /api/score and opened to any signed-in user (401 without sign-in). It returns only counts and failed image ids, never a grade, so blinding is unchanged: /workbench still reveals an AI score only after the user's own grade. A per-instance lock runs one batch at a time (bounded CPU and memory when several users click). UI: new ScoreCard ('Score new photos') on the dashboard for every user; the admin panel keeps image upload and labels only. Tests: backend (clinician can score, unauthenticated 401, old route gone, counts only) and 4 vitest tests for ScoreCard. web/ rebuilt; guides updated.
+- **Modified:** Asked first which meaning of 'score a photo' was wanted (upload+score, score only, or a private quick check); the user chose score only and keeping blinding.
+- **Discarded:** Letting clinicians upload photos (would add cases to the shared study list); a private 'photo in, grade out' check (that was the /predict route removed in Entry 046).
+- **Notes:** pytest data API 22 passed on SQLite and PostgreSQL 16; vitest 24 passed; tsc clean.

@@ -1,0 +1,142 @@
+# Tests on every push and pull request: backend (SQLite and PostgreSQL), web UI, and the Docker
+# image that Cloud Run runs (built with a tiny random-weights model: the real weights are not in git).
+name: CI
+
+on:
+  push:            # every branch; a pull request shows the checks of its head commit
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dr
+          POSTGRES_PASSWORD: dr
+          POSTGRES_DB: dr_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dr -d dr_test" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-serve.txt
+      - name: Install dependencies (CPU torch)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > /tmp/project-deps.txt
+          pip install -r /tmp/project-deps.txt -r requirements-serve.txt pytest httpx tqdm ruff
+          # fail here, not with silently skipped tests, if a test dependency is missing
+          python -c "import cv2, fastapi, jwt, psycopg, sqlalchemy, uvicorn, transformers"
+      - name: Lint (ruff)
+        run: ruff check api scripts/smoke_test.py scripts/idrid_catalog.py scripts/import_idrid_to_db.py tests
+      - name: Tests (SQLite)
+        run: pytest -q -rs
+      - name: Data API tests on PostgreSQL 16 (as Cloud SQL)
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://dr:dr@localhost:5432/dr_test
+        run: pytest -q -rs tests/test_data_api.py
+      - name: Tiny model and a sample photo for the Docker job
+        run: |
+          python tests/tiny_model.py ci-artifacts/model
+          python -c "from tests.test_serving import fundus_like; fundus_like(3).save('ci-artifacts/eye.jpg')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tiny-model
+          path: ci-artifacts/
+          retention-days: 1
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - run: bun install --frozen-lockfile
+      - name: Type check
+        run: bunx tsc --noEmit -p .
+      - name: Tests
+        run: bunx vitest run
+      - name: Committed web/ build is up to date with frontend/
+        working-directory: .
+        run: |
+          bash deploy/build_web.sh
+          # _shell.html carries a build timestamp and BUILD_INFO a commit id; the assets must match
+          changed=$(git status --porcelain -- web ':!web/_shell.html' ':!web/BUILD_INFO')
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            echo "::error::web/ is out of date. Run 'bash deploy/build_web.sh' and commit web/."
+            exit 1
+          fi
+
+  docker:
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dr
+          POSTGRES_PASSWORD: dr
+          POSTGRES_DB: dr
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dr -d dr" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tiny-model
+          path: ci-artifacts
+      - name: Put the tiny model where the Dockerfile expects the real one
+        run: cp ci-artifacts/model/* models/clean_v1_A_ce_512/
+      - name: Build the Cloud Run image
+        run: docker build --platform linux/amd64 -t dr-api:ci .
+      - name: The image refuses to start without SECRET_KEY
+        run: |
+          set +e
+          out=$(timeout 120 docker run --rm --network host -e DATABASE_URL=sqlite:////tmp/x.db dr-api:ci 2>&1)
+          code=$?
+          set -e
+          echo "$out" | tail -5
+          if [ "$code" -eq 0 ] || [ "$code" -eq 124 ]; then echo "::error::started without SECRET_KEY"; exit 1; fi
+          echo "$out" | grep -q "SECRET_KEY must be set"
+      - name: Start the image (PostgreSQL, sign-up closed, as on Cloud Run)
+        run: |
+          docker run -d --name api --network host \
+            -e PORT=8080 \
+            -e SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')" \
+            -e DATABASE_URL=postgresql+psycopg://dr:dr@localhost:5432/dr \
+            -e ALLOW_SIGNUP=0 \
+            dr-api:ci
+      - name: Smoke test the running container
+        run: python3 scripts/smoke_test.py http://localhost:8080 --wait 120 --signup closed
+      - name: The model in the image grades a photo (as the import job and /api/admin/score do)
+        run: |
+          docker run --rm -v "$PWD/ci-artifacts/eye.jpg:/tmp/eye.jpg:ro" dr-api:ci \
+            python -c "from src.inference import Predictor, load_image_bytes; p = Predictor.load(); r = p.predict(load_image_bytes(open('/tmp/eye.jpg', 'rb').read())); print(r['status'], r['pred_grade']); assert r['status'] in ('graded', 'ungradable')"
+      - name: Container logs
+        if: always()
+        run: docker logs api 2>&1 | tail -50 || true

@@ -15,7 +15,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MODEL_DIR=/app/models/clean_v1_A_ce_512 \
     PYTHONPATH=/app \
     IMAGE_DIR=/data/images \
-    PORT=8080
+    PORT=8080 \
+    REQUIRE_SECRET_KEY=1
 
 WORKDIR /app
 

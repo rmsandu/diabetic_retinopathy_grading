@@ -9,7 +9,6 @@ import {
   fetchGroundTruth,
   parseIdridLabels,
   saveGroundTruth,
-  scoreUnscoredCases,
   uploadCaseImages,
   type TruthRow,
 } from "@/lib/workbench-data";
@@ -75,23 +74,6 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
     setBusy(false);
   };
 
-  const runScoring = async () => {
-    setBusy(true);
-    let total = 0;
-    try {
-      for (;;) {
-        const res = await scoreUnscoredCases(5);
-        total += res.scored;
-        setStatus(`Scored ${total} · ${res.remaining} left${res.failed.length ? ` · failed: ${res.failed.join(", ")}` : ""}`);
-        if (res.remaining === 0 || res.scored === 0) break;
-      }
-    } catch (e) {
-      setStatus(e instanceof Error ? e.message : String(e));
-    }
-    setBusy(false);
-    onChanged();
-  };
-
   const metrics = useMemo(() => {
     const clin: Array<{ clinician: 0 | 1 | 2 | 3 | 4; ai: 0 | 1 | 2 | 3 | 4 }> = [];
     const ai: typeof clin = [];
@@ -109,11 +91,12 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
       <div>
         <h3 className="text-base font-semibold text-foreground">Admin · IDRiD data and model</h3>
         <p className="text-xs text-muted-foreground">
-          Only admins see this panel. True labels are never shown to graders.
+          Only admins see this panel. True labels are never shown to graders. New photos get
+          their AI scores with "Score new photos" above.
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs text-muted-foreground">
           <span className="font-semibold text-foreground">1. Images ({split} split)</span>
           <select
@@ -145,17 +128,6 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
             className="w-full text-xs"
           />
         </label>
-        <div className="space-y-1 text-xs text-muted-foreground">
-          <span className="block font-semibold text-foreground">3. AI scores</span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void runScoring()}
-            className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-40"
-          >
-            Score all images
-          </button>
-        </div>
       </div>
       {status && <p className="text-xs text-foreground" role="status">{status}</p>}
 

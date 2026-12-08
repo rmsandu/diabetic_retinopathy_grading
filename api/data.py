@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import io
 import os
+import re
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
@@ -34,6 +36,7 @@ from api.security import (
 router = APIRouter()
 DB = Annotated[Session, Depends(get_session)]
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+SPLIT_NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")  # a folder name, never a path
 
 
 def image_dir() -> Path:
@@ -355,6 +358,8 @@ async def upload_images(
 ) -> dict:
     from PIL import Image
 
+    if not SPLIT_NAME.fullmatch(split):
+        raise HTTPException(status_code=400, detail="split must be letters, digits, - or _.")
     saved, failed = 0, []
     for f in files:
         name = Path(f.filename or "").name
@@ -395,17 +400,26 @@ def store_score(db: Session, image_id: str, pred: dict) -> None:
     ))
 
 
-@router.post("/admin/score")
-def score_unscored(body: ScoreRequest, request: Request, _: AdminUser, db: DB) -> dict:
-    """Scores up to batchSize images that have no AI score yet, with the model in this process."""
+_scoring = threading.Lock()  # one batch at a time per instance: bounded CPU and memory
+
+
+@router.post("/score")
+def score_unscored(body: ScoreRequest, request: Request, _: CurrentUser, db: DB) -> dict:
+    """Scores up to batchSize images that have no AI score yet, with the model in this process.
+    Any signed-in user may run it: it only fills in missing AI scores and returns counts, never a
+    grade, so blinding still holds (/workbench shows an AI score only after the user's own grade)."""
+    with _scoring:
+        return _score_batch(body.batchSize, request.app.state.predictor, db)
+
+
+def _score_batch(batch_size: int, predictor, db: Session) -> dict:
     from src.inference import load_image_bytes
 
-    predictor = request.app.state.predictor
     done = set(db.scalars(select(AiScore.image_id)).all())
     todo = [c for c in db.scalars(select(Case).where(Case.storage_path.is_not(None))
                                   .order_by(Case.image_id)).all() if c.image_id not in done]
     failed, scored = [], 0
-    for c in todo[: body.batchSize]:
+    for c in todo[:batch_size]:
         try:
             pred = predictor.predict(load_image_bytes((image_dir() / c.storage_path).read_bytes()))
             store_score(db, c.image_id, pred)

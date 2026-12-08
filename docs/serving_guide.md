@@ -18,20 +18,24 @@ What the 4090 does **not** need: Docker (Cloud Build builds the image in Google 
 (the built web UI is committed in `web/`; its source is in `frontend/`), a GPU for the cloud part
 (the cloud runs on CPU; the GPU is only used for the optional local check in step 3).
 
-Status (7 Dec): tested with random weights, synthetic images and a mocked Google token. Not yet
-run against a real Google Cloud project, a real Google sign-in or the real weights.
+Status (8 Dec): CI tests every push, including the Cloud Run Docker image against PostgreSQL 16
+(random-weights model, mocked Google token). The real weights pass `tests/test_real_model.py` on
+the 4090 (all 516 IDRiD photos graded, metrics match the offline evaluation). Not yet run against a
+real Google Cloud project or a real Google sign-in: that is what this guide does.
 
 ---
 
-## Step 0. Merge PR 6 and update the 4090
+## Step 0. Update the 4090
 
-PR 6 (`claude/own-sql-backend`) targets the **gpu-swin-training** branch (not main).
-After merging it on GitHub, on the 4090:
+Deploy from **gpu-swin-training** (it is the working main branch; `main` is still the initial
+commit). Merge any open pull request into it first and check that its CI run is green
+(GitHub → Actions). Then, on the 4090:
 
 ```bash
 cd <your repo folder on the 4090>
 git checkout gpu-swin-training
 git pull
+git status                                       # must be clean: Cloud Build uploads this folder
 ls models/clean_v1_A_ce_512/model.safetensors   # must exist (~110 MB)
 ls data/idrid                                    # the IDRiD "B. Disease Grading" download
 ls web/_shell.html                               # the built web UI (comes with the merge)
@@ -80,6 +84,7 @@ the GPU. It confirms the real weights and the IDRiD files before you pay for any
 
 ```bash
 pip install -r requirements-serve.txt   # in the training env (torch is already there)
+pytest tests/test_real_model.py -q      # ~1 min: the served model on all 516 IDRiD photos
 DATABASE_URL=sqlite:////tmp/dr_check.db IMAGE_DIR=/tmp/dr_check_images \
   python scripts/import_idrid_to_db.py --idrid-dir data/idrid --score --device cuda
 ```
@@ -125,8 +130,20 @@ What it does, in order (safe to re-run; it reuses what already exists):
 | 7 | Builds the image in Cloud Build (uploads ~150 MB, mostly the model) | `dr-workbench:<timestamp>` |
 | 8 | Deploys the web app (2 CPU, 2 GiB, 0–2 instances, public URL, Google sign-in) | Cloud Run service `dr-workbench` |
 | 9 | Deploys the import job (not run yet) | Cloud Run job `dr-import` |
+| 10 | Smoke test of the new service (`scripts/smoke_test.py`, waits for the model to load) | prints `[ok]` / `[FAIL]` lines |
 
-At the end it prints `Deployed: https://dr-workbench-....run.app`. Note that URL.
+At the end it prints `Deployed: https://dr-workbench-....run.app`. Note that URL. The smoke test
+needs no data and no sign-in; every line should be `[ok]`. Before step 6, "Google sign-in is
+configured" is `[ok]` too (it only checks the client ID is set, not the origin).
+
+Re-running step 4 (for example after a code change) sets the service's environment variables to
+the values you exported, so export the same `ALLOWED_EMAILS` etc. again. The database and the
+secrets are kept.
+
+The model is not reachable from outside: it runs only inside the service, in the import job
+(step 5) and when a signed-in user clicks *Score new photos* (`POST /api/score`; it fills in
+missing AI scores and reveals nothing, so blinding holds). There is no public
+"photo in, grade out" route.
 
 ## Step 5. Load IDRiD into the cloud (~10–20 min)
 
@@ -151,8 +168,9 @@ It can take a few minutes to take effect.
 1. Open the URL → *Sign in with Google* with your `ADMIN_EMAILS` account. You are admin.
 2. The case list shows 510 IDRiD cases (patient ID and age are **synthetic**, flagged in the data),
    plus the 4 quality-gate examples `QC-BLACK-01/02` and `QC-NOISE-01/02`.
-3. Grade one case: the AI grade appears only after you save. Check the admin views
-   (ground truth, scoring).
+3. Grade one case: the AI grade appears only after you save. Check the admin panel (ground
+   truth, agreement). *Score new photos* on the dashboard should say all photos already have an
+   AI score (the import job scored them); every signed-in user sees that button.
 4. Ask one doctor to sign in from their phone or laptop; they become a clinician automatically.
    Anyone not on `ALLOWED_EMAILS` gets "not on the list of demo users".
 
@@ -203,6 +221,8 @@ written numbers here because they change.
 | "x@gmail.com is not on the list of demo users" | Add it to `ALLOWED_EMAILS` (step 7). |
 | Cloud Build fails with a permission error on a new project | New projects build with the Compute Engine default service account. Grant it the builder role: `gcloud projects add-iam-policy-binding $PROJECT_ID --member serviceAccount:$(gcloud projects describe $PROJECT_ID --format 'value(projectNumber)')-compute@developer.gserviceaccount.com --role roles/cloudbuild.builds.builder`, then re-run step 4. |
 | `--allow-unauthenticated` refused | An organization policy blocks public services (only on company/university accounts). Use a personal project. |
+| New revision does not start; log says "SECRET_KEY must be set" | The service lost its secret binding (for example after a manual deploy without `--set-secrets`). Re-run step 4, which binds `dr-secret-key`. The previous revision keeps serving until then. |
+| Smoke test `[FAIL]` after step 4 | Read the failing line; then the logs (next row). "sign-up is closed" failing means `ALLOW_SIGNUP` is not `0`. |
 | Page loads, then "Cannot reach the backend" | Check logs: `gcloud run services logs read dr-workbench --region europe-west6 --limit 50`. |
 | Import job failed | `gcloud run jobs executions list --job dr-import --region europe-west6`, then the logs command `gcp_import.sh` printed. Re-running is safe (it updates existing rows instead of adding duplicates). |
 | First request after a pause is slow | Cold start (model load). Use min-instances 1 on demo day. |
@@ -231,8 +251,6 @@ Before the model runs, every photo passes a lenient quality gate (`src/quality_g
 - **Older databases** get the nullable grade and the `quality_reason` column on the next start
   (`api/db.py upgrade_ai_scores`). On a SQLite file the `ai_scores` table is recreated, so re-run
   the scoring.
-- `POST /predict` returns `status: "ungradable"`, `pred_grade: null` and the reason in
-  `uncertainty_reason` for such photos.
 
 ## Updating after a code change
 
@@ -240,14 +258,36 @@ Backend change: `git pull` on the 4090, then re-run step 4 (new revision, same d
 UI change (source in `frontend/`): rebuild the committed UI with `bash deploy/build_web.sh` (needs
 bun), commit `frontend/` and `web/` together, re-run step 4.
 
+## Tests and checks
+
+- **CI** (`.github/workflows/ci.yml`, every push): backend tests on SQLite and the data API tests on
+  PostgreSQL 16; UI type check and tests; a check that the committed `web/` matches a fresh build
+  of `frontend/`; and the Cloud Run Docker image, built with a tiny random-weights model, started
+  against PostgreSQL and checked with `scripts/smoke_test.py`. The image must also refuse to start
+  without `SECRET_KEY`.
+- **On the 4090** `pytest` also runs `tests/test_real_model.py`: the served model on all 516 IDRiD
+  photos must reproduce `eval_summary.json` (QWK, accuracy, referable sensitivity/specificity within
+  0.01; about a minute on the GPU). It is skipped where the weights or IDRiD are missing.
+- **Backend and UI agree** on the `/api/workbench` response through
+  `frontend/src/test/fixtures/workbench.json`: `tests/test_data_api.py` fails when the response
+  changes shape, `frontend/src/test/backend-contract.test.tsx` when the UI no longer fits it.
+  After an intended change: `UPDATE_CONTRACT_FIXTURE=1 pytest tests/test_data_api.py -k fixture`.
+- **After deploying** `deploy/gcp_deploy.sh` runs `scripts/smoke_test.py` against the service URL
+  (health, UI and assets, Google sign-in configured, sign-up closed, sign-in required). Run it by
+  hand any time: `python3 scripts/smoke_test.py <URL> --signup closed --expect-google`.
+- The service refuses to start on Cloud Run (or in the Docker image) without a `SECRET_KEY` of at
+  least 32 characters, so tokens are never signed with the development key from the source code.
+
 ## Where the pieces are
 
 - `deploy/gcp_deploy.sh`, `deploy/gcp_import.sh`, `deploy/gcp_teardown.sh`, `deploy/build_web.sh`
 - `api/` (FastAPI: data routes under `/api`, Google sign-in, serves `web/`), `src/inference.py` (model)
-- `scripts/import_idrid_to_db.py` (validated IDRiD import + scoring)
+- `scripts/import_idrid_to_db.py` (validated IDRiD import + scoring), `scripts/idrid_catalog.py`
+  (joins IDRiD with the frozen metadata, drops the 6 byte-identical pairs)
 - `frontend/` UI source (React + Vite; moved here from the `rmsandu/retina-review` repo with its
   history), `web/` its committed build (see `web/BUILD_INFO`)
 - Local / hospital setup: `docs/local_stack_guide.md`
 
-The earlier Supabase/Lovable Cloud path (`scripts/upload_idrid_to_supabase.py`,
-`scripts/score_supabase.py`, `supabase/schema.sql`) is superseded and no longer needed.
+The earlier Supabase/Lovable Cloud path (upload and scoring scripts, `/predict/storage`,
+`supabase/schema.sql`) and the public model route `POST /predict` (left from that path; the
+workbench never called it) were removed; they live only in the git history.

@@ -57,9 +57,9 @@ export interface ScoreBatchResult {
   failed: string[];
 }
 
-/** Admin: scores up to batchSize unscored images with the model inside the backend. */
+/** Any signed-in user: scores up to batchSize unscored images with the model inside the backend. */
 export async function scoreUnscoredCases(batchSize = 5): Promise<ScoreBatchResult> {
-  return apiFetch("/admin/score", { method: "POST", body: JSON.stringify({ batchSize }) });
+  return apiFetch("/score", { method: "POST", body: JSON.stringify({ batchSize }) });
 }
 
 /** Parses the IDRiD disease-grading CSV ("Image name, Retinopathy grade, Risk of macular edema"). */

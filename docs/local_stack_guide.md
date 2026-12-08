@@ -22,8 +22,7 @@ any SQL client works), the API and the model run in **one FastAPI service**, and
               ├── /ground-truth    IDRiD labels (admin only)
               ├── /images/{id}     signed, expiring image links
               ├── /admin/images    upload images (admin)
-              ├── /admin/score     run the model on unscored images (admin)
-              └── /predict         model only (image in, grade out)
+              └── /score           run the model on unscored images (any signed-in user)
               │
               ├──► PostgreSQL: users, cases, grades, grade_modifications, ai_scores, ground_truth
               └──► image folder (IMAGE_DIR): idrid/IDRID-I-0001.jpg ...
@@ -31,7 +30,7 @@ any SQL client works), the API and the model run in **one FastAPI service**, and
 
 What Supabase's row-level security did is now enforced in the API and covered by tests
 (`tests/test_data_api.py`): a clinician sees an AI score only after saving their own grade,
-ground truth and scoring are admin-only, and every grade save adds a row to
+ground truth and uploads are admin-only, and every grade save adds a row to
 `grade_modifications` (audit trail).
 
 ## 1. On the Mac with Docker (recommended fallback)
@@ -104,23 +103,23 @@ Same as section 1 on a Linux server. Things to change for real patient data, not
 See `docs/serving_guide.md`: the same container on Cloud Run, Cloud SQL for PostgreSQL, images
 in a Cloud Storage bucket, secrets in Secret Manager, Google sign-in. Three scripts in `deploy/`.
 
-## 5. What was tested (cloud container, 7 Dec)
+## 5. What was tested
 
-- `tests/test_data_api.py` (10 tests, incl. Google sign-in with a mocked token and UI serving) on SQLite **and on PostgreSQL 16**: sign-up/login, blinding,
-  edit history, admin-only routes, signed image links, upload validation, scoring, import.
+Automated, on every push: see "Tests and checks" in `docs/serving_guide.md` (backend tests on
+SQLite and PostgreSQL 16, UI tests, the Docker image with a smoke test, and on the 4090 the real
+weights on all 516 IDRiD photos). The container refuses to start without a `SECRET_KEY` of at
+least 32 characters; `.env` must set one.
+
+By hand on 7 Dec:
 - `docker compose` stack built and run with a **random-weights** model and 5 synthetic test images:
   import, sign-up, workbench, image loading, saving a grade (row + history in Postgres), AI
   score revealed after the grade, all through the real frontend in a headless browser.
 - One-URL mode (UI + `/api` from one uvicorn process): login page with the real Google button,
   email fallback, workbench, signed image links honour `X-Forwarded-Proto: https`.
-- **Not tested:** your real weights and IDRiD files, the Mac itself, the cloud path, a real
-  Google sign-in (needs your OAuth client).
+- **Not tested:** the Mac itself, the cloud path, a real Google sign-in (needs your OAuth client).
 
 ## 6. Relation to Lovable
 
-Lovable is no longer needed to run anything. The UI code now lives in `frontend/` of this repo
-(moved from `retina-review`, which Lovable was connected to); we build it ourselves and serve it
-from our container. Its data
-no longer goes to Lovable Cloud.
-The old Lovable Cloud tables are untouched; nothing is migrated out of them (they only held the
-sample cases and anything you graded there).
+Lovable is no longer needed to run anything. The UI code lives in `frontend/` (moved from
+`retina-review`, which Lovable was connected to) and is served from our own container. The old
+Lovable Cloud tables were not migrated (they only held sample cases).

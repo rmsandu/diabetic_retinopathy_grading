@@ -29,5 +29,5 @@ is no longer connected: edit the code here directly. The root `AGENTS.md` (promp
 - Sign-in: Google (when the backend has `GOOGLE_CLIENT_ID`), email + password as fallback.
 - The Lovable Cloud leftovers (Supabase client, drizzle migrations, unused shadcn components,
   sample images) were removed. Of `src/components/ui/` only `button.tsx` is used; add others
-  back with the shadcn CLI when needed. Some unused packages are still listed in `package.json`
-  (removing them needs `bun install` to rewrite `bun.lock`).
+  back with the shadcn CLI when needed. Their unused packages (Supabase, Radix widgets, drizzle,
+  forms, charts) were removed from `package.json` too.
