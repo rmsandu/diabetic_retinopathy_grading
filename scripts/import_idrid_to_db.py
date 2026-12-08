@@ -8,6 +8,11 @@ upload_idrid_to_supabase.drop_content_duplicates):
   3. upserts the IDRiD reference grade into `ground_truth` (admin-only in the app),
   4. with --score: runs the model on the ORIGINAL file (the validated pipeline), stores the AI score
      and prints agreement with IDRiD (should match eval_summary.json for this model).
+Then it adds the 4 quality-gate demo examples (src/quality_examples.py; --no-examples to skip):
+2 real black EAM frames and 2 IDRiD PDR photos buried in noise, as cases with
+dataset = 'quality-example', no ground truth, images in IMAGE_DIR/examples/. With --score they
+are stored as "ungradable" (the quality gate refuses them before the model runs). The black
+frames are read from --eam-dir; if it is missing, only the noisy examples are added.
 
 Re-running is safe (upserts). Usage, from the repo root:
     export DATABASE_URL=postgresql+psycopg://dr:dr@localhost:5432/dr   # or leave unset for SQLite
@@ -38,6 +43,7 @@ from scripts.upload_idrid_to_supabase import (
     load_catalog,
     resize_jpeg,
 )
+from src import quality_examples
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--score", action="store_true", help="also store AI scores (needs model weights)")
     ap.add_argument("--model-dir", type=Path, default=ROOT / "models/clean_v1_A_ce_512")
     ap.add_argument("--device", default="auto")
+    ap.add_argument("--no-examples", action="store_true", help="skip the 4 quality-gate demo examples")
+    ap.add_argument("--eam-dir", type=Path, default=quality_examples.EAM_DIR,
+                    help="EAM folder with the 2 black example frames (<split>/<grade>/<name>.jpg)")
     args = ap.parse_args(argv)
 
     records = load_catalog(args.idrid_dir, args.metadata_csv)
@@ -96,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
         if i % 50 == 0 or i == len(records):
             print(f"  {i}/{len(records)} imported")
 
+    if not args.no_examples:
+        add_examples(db, out_dir, args.idrid_dir, args.eam_dir, args.metadata_csv, predictor)
+
     print(f"Images in {out_dir.resolve()}; database {db.get_bind().url.render_as_string(hide_password=True)}")
     if pred:
         a = agreement(np.array(true), np.array(pred))
@@ -103,6 +115,37 @@ def main(argv: list[str] | None = None) -> int:
               f"referable sens {a['referable_sensitivity']:.3f} spec {a['referable_specificity']:.3f} "
               "(offline eval on all 516: QWK 0.815, sens 0.898, spec 0.943)")
     return 0
+
+
+def add_examples(db, out_dir: Path, idrid_dir: Path, eam_dir: Path, metadata_csv: Path, predictor) -> int:
+    """Upsert the quality-gate demo examples whose source image exists here. Returns how many."""
+    from src.inference import load_image_bytes
+
+    added = 0
+    for ex in quality_examples.load_manifest():
+        try:
+            row = quality_examples.example_row(ex, eam_dir, idrid_dir, metadata_csv)
+        except FileNotFoundError as exc:
+            print(f"  [skip] quality example {ex['image_id']}: source not found ({exc})")
+            continue
+        rel = Path(row["image_path"])
+        (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        (out_dir / rel).write_bytes(row["data"])
+        db.merge(Case(
+            image_id=row["image_id"], dataset=row["dataset"], split=None, storage_path=rel.as_posix(),
+            patient_id=row["patient_id"], eye=row["eye"], age=None, eye_method=row["eye_method"],
+            patient_id_synthetic=True, age_synthetic=False, source_folder=row["source_folder"],
+            source_image=row["source_image"], source_sha256=row["source_sha256"], is_sample=False,
+        ))
+        if predictor is not None:
+            p = predictor.predict(load_image_bytes(row["data"]))
+            store_score(db, row["image_id"], p)
+            print(f"  {row['image_id']}: {p['status']}"
+                  + (f" ({', '.join(p['quality']['flags'])})" if p["status"] == "ungradable" else ""))
+        db.commit()
+        added += 1
+    print(f"Quality-gate examples added: {added} of 4")
+    return added
 
 
 if __name__ == "__main__":

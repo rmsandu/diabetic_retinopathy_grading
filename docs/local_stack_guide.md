@@ -51,6 +51,11 @@ docker compose run --rm api python scripts/import_idrid_to_db.py --idrid-dir /id
 The import prints the AI agreement with IDRiD. It should be close to the offline evaluation
 (QWK 0.815, referable sens/spec 0.898/0.943 on all 516). A large gap means something is wrong.
 
+It also adds the 4 quality-gate demo examples (`QC-…`, stored as "ungradable"; see the "Quality
+gate" section of `docs/serving_guide.md`). Inside the container `data/eam` is not mounted, so only
+the 2 noisy examples are added. Add `--eam-dir <folder>` with the EAM images mounted to get the 2
+black frames as well, or `--no-examples` to skip all 4.
+
 **The web UI is served by the same container**, so there is one address. Build it once before
 `docker compose up --build` (needs [bun](https://bun.sh) and the `retina-review` repo next to this one):
 

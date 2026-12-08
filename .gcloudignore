@@ -14,6 +14,7 @@
 !/data/splits/
 /data/splits/*
 !/data/splits/idrid/
+!/data/splits/quality_examples/
 !/models/
 /models/*
 !/models/clean_v1_A_ce_512/

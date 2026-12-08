@@ -29,6 +29,7 @@ RUN useradd --create-home appuser && mkdir -p /data/images && chown appuser /dat
 COPY src/ src/
 COPY scripts/ scripts/
 COPY data/splits/idrid/ data/splits/idrid/
+COPY data/splits/quality_examples/ data/splits/quality_examples/
 COPY api/ api/
 # Built React UI (deploy/build_web.sh). Empty folder = API only.
 COPY web/ web/

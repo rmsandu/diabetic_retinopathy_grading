@@ -142,26 +142,52 @@ the real images.
 
 **Method** (`scripts/image_quality_scan.py`). Every EAM clean-split image (88,710) and every IDRiD image (516) is
 cropped to the fundus, resized to 512 px, and measured: mean brightness of the disc, green-channel contrast,
-share of saturated pixels, and sharpness (Laplacian variance). Thresholds were set by viewing contact sheets of
-the images sorted by each measure:
+share of saturated pixels, sharpness (Laplacian variance) and pixel noise (Immerkaer estimate). Thresholds were
+set by viewing contact sheets of the images sorted by each measure.
+
+**These are the app's quality gate.** Measures and rules live in one module, `src/quality_gate.py`. The API and
+the batch scorer run it **before the model**, and this report applies the same rules to the dataset. The gate is
+deliberately lenient. Only two kinds of image are **refused**: the model does not run, and no grade or
+probabilities are returned. Every other flag only adds a warning to a normal grade.
 
 | Tier | Flag | Rule | Meaning |
 |---|---|---|---|
-| **unusable** | black | mean brightness < 18 or green std < 1.5 | black / near-black frame, no retina visible |
-| **unusable** | washed_out | ≥ 60% of the disc saturated | white or flare-filled frame, no retina visible |
-| poor | very_dark | mean brightness 18–22 | retina barely visible; some could be graded after brightening |
-| poor | overexposed | 25–60% of the disc saturated | part of the retina hidden by flare |
-| poor | blurry | Laplacian variance < 16 | out of focus or hazy (media opacity) |
+| **unusable** (refused) | black | mean brightness < 18 or green std < 1.5 | black / near-black frame, no retina visible |
+| **unusable** (refused) | noisy | pixel noise ≥ 8 at 512 px | photo buried in noise, no retinal detail readable |
+| poor (graded) | noisy_warning | pixel noise 3–8 at 512 px | grainy; the model already grades such photos too low (no real photo reaches 3) |
+| poor (graded) | washed_out | ≥ 60% of the disc saturated | white or flare-filled frame |
+| poor (graded) | very_dark | mean brightness 18–22 | retina barely visible; some could be graded after brightening |
+| poor (graded) | overexposed | 25–60% of the disc saturated | part of the retina hidden by flare |
+| poor (graded) | blurry | Laplacian variance < 16 | out of focus or hazy (media opacity) |
 
-These are heuristics, not a validated gradability model: the "unusable" tier was checked image by image; the
-"poor" tier includes borderline images that an ophthalmologist might still grade.
+These are heuristics, not a validated gradability model. The black tier was checked image by image; the "poor"
+tier includes borderline images that an ophthalmologist might still grade. Washed-out frames were "unusable"
+in the first version of this report. They are now graded, with a warning, to keep the demo gate as lenient as
+possible.
+
+**Why a noise threshold of 8.** No real photo comes close: the noisiest of all 89,226 images scores 2.8 (median
+0.4 EAM, 0.9 IDRiD; figure 7, right). To check what the model does with noisy input, Gaussian noise was added to
+80 IDRiD photos (16 per grade, resized to 1024 px, JPEG):
+
+| Added noise σ | 0 | 10 | 20 | 30 | 40 | 60 | 80 | 150 |
+|---|---|---|---|---|---|---|---|---|
+| Measured noise (median) | 0.5 | 3.5 | 6.7 | 9.8 | 12.8 | 17.8 | 21.9 | 30.4 |
+| Same grade as without noise | 100% | 70% | 61% | 53% | 40% | 26% | 23% | 23% |
+| Mean predicted grade | 1.69 | 1.56 | 1.33 | 1.10 | 0.75 | 0.08 | 0 | 0 |
+| Median confidence | 74% | 83% | 83% | 87% | 89% | 96% | 98% | 98% |
+
+The model does not become unsure as the image degrades. It drifts towards No DR and becomes **more** confident:
+from noise ≈ 14 upward every photo, PDR included, is called No DR at 96–98%. The threshold of 8 sits at about 3×
+the noisiest real photo. Below it, all images are graded; from noise 3 they carry a `noisy_warning`.
+The full test on all 510 distinct IDRiD photos, with per-grade results, hypotheses and options, and the same
+test for blur and darkening, is in [`docs/noise_failure_mode.md`](noise_failure_mode.md).
 
 ![](../reports/data_overview/08_unusable_images_per_cohort.png)
 
 | Cohort | n | Unusable | Poor | Total flagged |
 |---|---|---|---|---|
-| EAM clean train | 70,968 | 36 (21 black, 15 washed out) | 180 | 216 (0.30%) |
-| EAM clean val | 8,871 | 6 (4 black, 2 washed out) | 20 | 26 (0.29%) |
+| EAM clean train | 70,968 | 21 (black) | 195 (incl. 15 washed out) | 216 (0.30%) |
+| EAM clean val | 8,871 | 4 (black) | 22 (incl. 2 washed out) | 26 (0.29%) |
 | **EAM clean test** | **8,871** | **2** (black) | **19** (10 very dark, 4 over-exposed, 5 blurry) | **21 (0.24%)** |
 | **IDRiD (all, external test)** | **516** | **0** | **0** | **0** |
 
@@ -185,15 +211,30 @@ and least sharp (Laplacian variance 48) are well clear of every threshold, and v
 
 **What this means for the model**
 
-1. The effect on metrics is negligible: 21 of 8,871 test images (0.24%), 2 truly unusable.
-2. The labels on unusable images are noise. Of the 44 unusable EAM images, 8 carry a disease grade (3 black
-   frames labelled Moderate, 1 labelled PDR, 4 washed-out frames labelled Moderate). See figure 9.
-3. **The model does not say "I cannot see".** On all 44 unusable images the best model predicts No DR, with median
-   confidence 83%; only 3 of 44 fall under the app's uncertainty rule (top-1 < 65% or margin < 15%). This matches
-   the synthetic probes in this model's `eval_summary.json`: the black image gets No DR at 71% and the noise
-   image No DR at 98%, neither flagged as uncertain. A gradability check in front of the classifier (these simple
-   thresholds would do for black and washed-out frames) would turn these into "ungradable, re-take the photo"
-   instead of a silent No DR.
+1. The effect on metrics is negligible: 21 of 8,871 test images (0.24%), 2 truly unusable. No image in any
+   cohort is flagged noisy.
+2. The labels on unusable images are noise. Of the 27 black EAM frames, 4 carry a disease grade (3 Moderate,
+   1 PDR); 4 of the 17 washed-out frames are labelled Moderate. See figure 9.
+3. **The model does not say "I cannot see".** On all 27 black frames the best model predicts No DR, with median
+   confidence 78%; only 3 fall under the app's uncertainty rule (top-1 < 65% or margin < 15%). It also calls all
+   17 washed-out frames No DR. This matches the synthetic probes in this model's `eval_summary.json`: the black
+   image gets No DR at 71% and the noise image No DR at 98%, neither flagged as uncertain. This is why the app
+   checks quality first: a black or noise-buried photo is returned as "ungradable, retake the photo" without
+   reaching the model, instead of a silent No DR.
+
+**Demo examples.** To show the gate in the app, 4 refused images are uploaded next to the IDRiD photos (rows with
+`dataset = 'quality-example'`, no reference grade; `src/quality_examples.py`,
+`data/splits/quality_examples/quality_examples_v1.csv`):
+
+| Id | Source | Gate | Model without the gate |
+|---|---|---|---|
+| QC-BLACK-01 | EAM-I-072270 (EyePACS 35762_left, val), black frame | refused · black | No DR 67% |
+| QC-BLACK-02 | EAM-I-010395 (EyePACS 3517_left, val), black frame | refused · black | No DR 74% |
+| QC-NOISE-01 | IDRiD b.IDRiD_001 (PDR) + Gaussian noise σ 150, 1024 px | refused · noisy (27.8) | No DR 98% |
+| QC-NOISE-02 | IDRiD b.IDRiD_002 (PDR) + Gaussian noise σ 150, 1024 px | refused · noisy (28.8) | No DR 98% |
+
+All 516 IDRiD images pass the gate, both the originals and the 1024-px copies stored for serving (highest
+noise 1.5).
 
 ![](../reports/data_overview/09_flagged_images_by_grade.png)
 ![](../reports/data_overview/13_unusable_eam_all_splits.png)

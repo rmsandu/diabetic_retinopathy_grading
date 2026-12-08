@@ -7,9 +7,9 @@ Pipeline (same as scripts/evaluate_model.py, so served numbers match the validat
           -> softmax(logits / T)   T = temperature from calibration.json (fitted on clean val)
           -> grade = argmax, P(referable) = P(grade >= 2), uncertainty flag
 
-Before the model runs, a heuristic quality gate (scripts/image_quality_scan.py thresholds) marks
-black or washed-out frames as ungradable: the model gives these a confident "No DR"
-(docs/data_overview.md), so no grade is returned for them.
+Before the model runs, a heuristic quality gate (src/quality_gate.py) refuses black frames and
+frames buried in noise: the model gives these a confident "No DR" (docs/data_overview.md). They
+never reach the model, and no grade or probabilities are returned for them.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import torch
 from PIL import Image
 from transformers import AutoImageProcessor, AutoModelForImageClassification
 
+from src import quality_gate
 from src.calibration import assess_uncertainty, softmax_np
 from src.constants import (
     CALIBRATION_FILENAME,
@@ -41,38 +42,12 @@ Image.MAX_IMAGE_PIXELS = 50_000_000
 
 
 def quality_check(img: Image.Image) -> dict:
-    """Heuristic gradability flags, thresholds as in scripts/data_overview.py.
+    """Quality gate for one image: tier ok | poor | unusable, flags, reason, measures.
 
-    unusable: black (mean fundus brightness < 18 or green std < 1.5) or washed out (>= 60% saturated)
-    poor:     very dark (18-22), partly over-exposed (25-60%), blurry (Laplacian var < 16)
+    Rules and thresholds: src/quality_gate.py (lenient: only black and noise-buried frames are
+    refused; dark, over-exposed and blurry photos are graded with a warning).
     """
-    from scripts.image_quality_scan import measure  # needs opencv; imported lazily
-
-    small = img.convert("RGB")
-    small.thumbnail((1100, 1100))  # measure() works at 512 px; avoid encoding a 12 MP PNG
-    buf = io.BytesIO()
-    small.save(buf, format="PNG")
-    buf.seek(0)
-    q = measure(buf)
-    flags = []
-    if q["mean_lum"] < 18 or q["green_std"] < 1.5:
-        flags.append("black")
-    if q["sat_frac"] >= 0.60:
-        flags.append("washed_out")
-    if 18 <= q["mean_lum"] < 22:
-        flags.append("very_dark")
-    if 0.25 <= q["sat_frac"] < 0.60:
-        flags.append("overexposed")
-    if q["sharpness"] < 16:
-        flags.append("blurry")
-    if {"black", "washed_out"} & set(flags):
-        tier = "unusable"
-    elif flags:
-        tier = "poor"
-    else:
-        tier = "ok"
-    measures = {k: round(float(q[k]), 4) for k in ("mean_lum", "green_std", "sat_frac", "sharpness")}
-    return {"tier": tier, "flags": flags, "measures": measures}
+    return quality_gate.assess(img)
 
 
 def _short_sha256(path: Path, n: int = 12) -> str:
@@ -147,39 +122,57 @@ class Predictor:
         return self.predict_batch([image])[0]
 
     def predict_batch(self, images: list[Image.Image]) -> list[dict]:
-        all_logits = self.logits(images)
-        return [self._format(img, lg) for img, lg in zip(images, all_logits)]
+        """Quality gate first; only gradable images reach the model. Results keep input order."""
+        quality = [quality_check(im) if self.quality_gate else None for im in images]
+        gradable = [i for i, q in enumerate(quality) if q is None or q["tier"] != "unusable"]
+        out: list[dict | None] = [None] * len(images)
+        if gradable:
+            logits = self.logits([images[i] for i in gradable])
+            for i, lg in zip(gradable, logits, strict=True):
+                out[i] = self._format(lg, quality[i])
+        for i, q in enumerate(quality):
+            if out[i] is None:
+                out[i] = self._ungradable(q)
+        return out
 
-    def _format(self, image: Image.Image, logits: np.ndarray) -> dict:
+    def _format(self, logits: np.ndarray, quality: dict | None) -> dict:
         probs = softmax_np(logits[None, :], self.temperature)[0]
         grade = int(np.argmax(probs))
-        p_ref = float(probs[REFERABLE_DR_THRESHOLD:].sum())
         uncertain, reason = assess_uncertainty(
             probs, self.max_prob_threshold, self.margin_threshold
         )
-        quality = quality_check(image) if self.quality_gate else None
-        gradable = quality is None or quality["tier"] != "unusable"
-        out = {
-            "status": "graded" if gradable else "ungradable",
-            "pred_grade": grade if gradable else None,
-            "pred_label": ICDR_LABELS[grade] if gradable else None,
+        return {
+            "status": "graded",
+            "pred_grade": grade,
+            "pred_label": ICDR_LABELS[grade],
             "confidence": float(probs[grade]),
             "probabilities": {ICDR_LABELS[k]: float(p) for k, p in enumerate(probs)},
-            "p_referable": p_ref,
+            "p_referable": float(probs[REFERABLE_DR_THRESHOLD:].sum()),
             # Same rule as the validated referable sens/spec (argmax grade >= 2).
-            "referable": (grade >= REFERABLE_DR_THRESHOLD) if gradable else None,
+            "referable": grade >= REFERABLE_DR_THRESHOLD,
             "uncertain": bool(uncertain),
             "uncertainty_reason": reason,
             "quality": quality,
             "temperature": self.temperature,
             "model_version": self.model_version,
         }
-        if not gradable:
-            out["uncertainty_reason"] = (
-                "Image quality insufficient (" + ", ".join(quality["flags"]) + "); "
-                "the model is not reliable on such images. Retake or grade manually."
-            )
-        return out
+
+    def _ungradable(self, quality: dict) -> dict:
+        """Refused by the quality gate: the model was not run, so there is no grade or probability."""
+        return {
+            "status": "ungradable",
+            "pred_grade": None,
+            "pred_label": None,
+            "confidence": None,
+            "probabilities": None,
+            "p_referable": None,
+            "referable": None,
+            "uncertain": None,
+            "uncertainty_reason": quality["reason"],
+            "quality": quality,
+            "temperature": self.temperature,
+            "model_version": self.model_version,
+        }
 
 
 def load_image_bytes(data: bytes) -> Image.Image:

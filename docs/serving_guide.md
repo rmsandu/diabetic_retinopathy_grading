@@ -84,7 +84,8 @@ DATABASE_URL=sqlite:////tmp/dr_check.db IMAGE_DIR=/tmp/dr_check_images \
   python scripts/import_idrid_to_db.py --idrid-dir data/idrid --score --device cuda
 ```
 
-Expected output: `510 unique IDRiD photos; 6 byte-identical copies left out`, then the agreement
+Expected output: `510 unique IDRiD photos; 6 byte-identical copies left out`, then the 4
+quality-gate examples, each `ungradable (black)` or `ungradable (noisy)`, then the agreement
 with the IDRiD labels. It should be close to the offline evaluation (QWK 0.815, referable
 sensitivity/specificity 0.898/0.943 on all 516 entries; 510 photos here, so small differences are
 expected). **If it is far off, stop and send me the output.**
@@ -133,8 +134,10 @@ At the end it prints `Deployed: https://dr-workbench-....run.app`. Note that URL
 PROJECT_ID=<your-project-id> bash deploy/gcp_import.sh data/idrid
 ```
 
-This uploads the original IDRiD folder to the bucket (`idrid-raw/`), then runs the `dr-import`
-job on CPU: 510 resized images into the bucket, rows into Cloud SQL, AI scores. The script prints
+This uploads the original IDRiD folder to the bucket (`idrid-raw/`) and the 2 black EAM example
+frames (`eam-raw/`, from `data/eam/augmented_resized_V2`, or set `EAM_DIR`). Then it runs the
+`dr-import` job on CPU: 510 resized images into the bucket, rows into Cloud SQL, AI scores, and
+the 4 quality-gate examples (below). The script prints
 the command to read the job log. **Check the agreement line matches step 3.**
 
 ## Step 6. Allow Google sign-in on the Cloud Run URL
@@ -146,7 +149,8 @@ It can take a few minutes to take effect.
 ## Step 7. First sign-in and smoke test
 
 1. Open the URL → *Sign in with Google* with your `ADMIN_EMAILS` account. You are admin.
-2. The case list shows 510 IDRiD cases (patient ID and age are **synthetic**, flagged in the data).
+2. The case list shows 510 IDRiD cases (patient ID and age are **synthetic**, flagged in the data),
+   plus the 4 quality-gate examples `QC-BLACK-01/02` and `QC-NOISE-01/02`.
 3. Grade one case: the AI grade appears only after you save. Check the admin views
    (ground truth, scoring).
 4. Ask one doctor to sign in from their phone or laptop; they become a clinician automatically.
@@ -202,6 +206,29 @@ written numbers here because they change.
 | Page loads, then "Cannot reach the backend" | Check logs: `gcloud run services logs read dr-workbench --region europe-west6 --limit 50`. |
 | Import job failed | `gcloud run jobs executions list --job dr-import --region europe-west6`, then the logs command `gcp_import.sh` printed. Re-running is safe (it updates existing rows instead of adding duplicates). |
 | First request after a pause is slow | Cold start (model load). Use min-instances 1 on demo day. |
+
+## Quality gate: what the AI does with unreadable photos
+
+Before the model runs, every photo passes a lenient quality gate (`src/quality_gate.py`; rules in
+`docs/data_overview.md` section 5). All 516 IDRiD photos pass.
+
+- **Refused ("ungradable")**: black frames and photos buried in noise. The model is not run. The AI
+  score is stored with `status = 'ungradable'`, **no grade, confidence or probabilities**, and the
+  reason in `ai_scores.quality_reason`. Without the gate the model would call such photos No DR at
+  70–98% confidence (`docs/noise_failure_mode.md`).
+- **Graded with a warning** (tier `poor`): grainy (noise 3–8), blurry, very dark, over-exposed. The
+  warning text is in `quality_reason`. On grainy and blurry photos the model tends to grade too low.
+- **Demo examples:** 4 cases with `dataset = 'quality-example'` and no ground truth: 2 real black
+  EyePACS frames and 2 IDRiD PDR photos buried in noise (`src/quality_examples.py`). The import adds
+  them; `--no-examples` leaves them out.
+- **In the UI:** `/api/workbench` returns refused photos under `aiUngradable`, not `aiScores`,
+  because the built UI expects a grade in every AI score. So for these cases the UI shows no AI
+  grade. Showing "AI: ungradable, retake the photo" needs a change in `retina-review`.
+- **Older databases** get the nullable grade and the `quality_reason` column on the next start
+  (`api/db.py upgrade_ai_scores`). On a SQLite file the `ai_scores` table is recreated, so re-run
+  the scoring.
+- `POST /predict` returns `status: "ungradable"`, `pred_grade: null` and the reason in
+  `uncertainty_reason` for such photos.
 
 ## Updating after a code change
 

@@ -7,6 +7,7 @@
 !web/
 !scripts/
 !data/splits/idrid/
+!data/splits/quality_examples/
 !models/clean_v1_A_ce_512/config.json
 !models/clean_v1_A_ce_512/preprocessor_config.json
 !models/clean_v1_A_ce_512/calibration.json
