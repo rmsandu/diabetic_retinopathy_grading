@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import csv
 import io
-import json
 from pathlib import Path
 
 import numpy as np
@@ -18,29 +17,14 @@ from PIL import Image, ImageDraw
 pytest.importorskip("cv2")
 pytest.importorskip("fastapi")
 torch = pytest.importorskip("torch")
-from transformers import Swinv2Config, Swinv2ForImageClassification
+from tests.tiny_model import LABELS, make_tiny_model
 
 REPO = Path(__file__).resolve().parents[1]
-LABELS = ["No DR", "Mild NPDR", "Moderate NPDR", "Severe NPDR", "Proliferative DR"]
 
 
 @pytest.fixture(scope="session")
 def tiny_model_dir(tmp_path_factory) -> Path:
-    d = tmp_path_factory.mktemp("model") / "clean_v1_A_ce_512"
-    cfg = Swinv2Config(
-        image_size=64, patch_size=4, embed_dim=24, depths=[1, 1, 1, 1], num_heads=[1, 1, 2, 2],
-        window_size=4, num_labels=5,
-        id2label=dict(enumerate(LABELS)), label2id={v: k for k, v in enumerate(LABELS)},
-    )
-    torch.manual_seed(0)
-    Swinv2ForImageClassification(cfg).save_pretrained(d)
-    pre = json.loads((REPO / "models/clean_v1_A_ce_512/preprocessor_config.json").read_text())
-    pre["size"] = {"height": 64, "width": 64}
-    (d / "preprocessor_config.json").write_text(json.dumps(pre))
-    (d / "calibration.json").write_text(
-        json.dumps({"temperature": 1.5, "uncertainty_max_prob": 0.65, "uncertainty_margin": 0.15})
-    )
-    return d
+    return make_tiny_model(tmp_path_factory.mktemp("model") / "clean_v1_A_ce_512")
 
 
 def fundus_like(seed: int = 0, size=(400, 300)) -> Image.Image:

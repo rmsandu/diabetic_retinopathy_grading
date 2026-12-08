@@ -19,8 +19,30 @@ IMAGE_URL_SECONDS = 3600
 _DEV_SECRET = "dev-only-insecure-secret-change-me-0000000000"  # >= 32 bytes for HS256
 
 
+MIN_SECRET_LENGTH = 32
+
+
 def secret_key() -> str:
     return os.environ.get("SECRET_KEY", _DEV_SECRET)
+
+
+def secret_key_required() -> bool:
+    """On Cloud Run (K_SERVICE is set) or with REQUIRE_SECRET_KEY=1 (set in the Docker image),
+    the built-in development key must never be used: it is in the source code, so anyone could
+    sign an admin token with it."""
+    return bool(os.environ.get("K_SERVICE")) or os.environ.get("REQUIRE_SECRET_KEY") == "1"
+
+
+def check_secret_key() -> None:
+    """Called at startup: refuse to run with a missing, short or development SECRET_KEY."""
+    if not secret_key_required():
+        return
+    key = os.environ.get("SECRET_KEY", "")
+    if len(key) < MIN_SECRET_LENGTH or key == _DEV_SECRET:
+        raise RuntimeError(
+            f"SECRET_KEY must be set to a random value of at least {MIN_SECRET_LENGTH} characters "
+            "(python -c \"import secrets; print(secrets.token_hex(32))\"). Refusing to start."
+        )
 
 
 def hash_password(password: str) -> str:

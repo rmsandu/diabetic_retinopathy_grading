@@ -240,6 +240,26 @@ Backend change: `git pull` on the 4090, then re-run step 4 (new revision, same d
 UI change (source in `frontend/`): rebuild the committed UI with `bash deploy/build_web.sh` (needs
 bun), commit `frontend/` and `web/` together, re-run step 4.
 
+## Tests and checks
+
+- **CI** (`.github/workflows/ci.yml`, every push): backend tests on SQLite and the data API tests on
+  PostgreSQL 16; UI type check and tests; a check that the committed `web/` matches a fresh build
+  of `frontend/`; and the Cloud Run Docker image, built with a tiny random-weights model, started
+  against PostgreSQL and checked with `scripts/smoke_test.py`. The image must also refuse to start
+  without `SECRET_KEY`.
+- **On the 4090** `pytest` also runs `tests/test_real_model.py`: the served model on all 516 IDRiD
+  photos must reproduce `eval_summary.json` (QWK, accuracy, referable sensitivity/specificity within
+  0.01; about a minute on the GPU). It is skipped where the weights or IDRiD are missing.
+- **Backend and UI agree** on the `/api/workbench` response through
+  `frontend/src/test/fixtures/workbench.json`: `tests/test_data_api.py` fails when the response
+  changes shape, `frontend/src/test/backend-contract.test.tsx` when the UI no longer fits it.
+  After an intended change: `UPDATE_CONTRACT_FIXTURE=1 pytest tests/test_data_api.py -k fixture`.
+- **After deploying** `deploy/gcp_deploy.sh` runs `scripts/smoke_test.py` against the service URL
+  (health, UI and assets, Google sign-in configured, sign-up closed, sign-in required). Run it by
+  hand any time: `python3 scripts/smoke_test.py <URL> --signup closed --expect-google`.
+- The service refuses to start on Cloud Run (or in the Docker image) without a `SECRET_KEY` of at
+  least 32 characters, so tokens are never signed with the development key from the source code.
+
 ## Where the pieces are
 
 - `deploy/gcp_deploy.sh`, `deploy/gcp_import.sh`, `deploy/gcp_teardown.sh`, `deploy/build_web.sh`

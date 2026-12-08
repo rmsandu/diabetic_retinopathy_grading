@@ -31,6 +31,7 @@ from PIL import UnidentifiedImageError
 
 from api.data import router as data_router
 from api.db import init_engine
+from api.security import check_secret_key
 from src.constants import ICDR_DESCRIPTIONS, ICDR_LABELS
 from src.inference import Predictor, load_image_bytes
 
@@ -47,6 +48,7 @@ state: dict = {}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_secret_key()
     if os.environ.get("TORCH_THREADS"):
         torch.set_num_threads(int(os.environ["TORCH_THREADS"]))
     state["predictor"] = Predictor.load()

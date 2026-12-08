@@ -111,3 +111,7 @@ URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value
 echo
 echo "Deployed: $URL"
 echo "Add $URL to 'Authorized JavaScript origins' of the OAuth client if it is not there yet."
+
+echo "== Smoke test (first request waits for the model to load)"
+python3 scripts/smoke_test.py "$URL" --wait 300 --signup closed --expect-google ||
+  echo "Smoke test failed: see the [FAIL] lines above and 'gcloud run services logs read $SERVICE --region $REGION'."

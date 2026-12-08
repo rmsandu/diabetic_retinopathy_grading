@@ -1,2 +1,2 @@
-Built from frontend/ with vite build --config vite.static.config.ts, after the cleanup that removed unused Lovable files.
+Built by deploy/build_web.sh from frontend @ b4f9e46 (last commit touching it).
 Rebuild after UI changes: bash deploy/build_web.sh

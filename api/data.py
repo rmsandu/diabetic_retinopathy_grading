@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
@@ -34,6 +35,7 @@ from api.security import (
 router = APIRouter()
 DB = Annotated[Session, Depends(get_session)]
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+SPLIT_NAME = re.compile(r"[A-Za-z0-9_-]{1,32}")  # a folder name, never a path
 
 
 def image_dir() -> Path:
@@ -355,6 +357,8 @@ async def upload_images(
 ) -> dict:
     from PIL import Image
 
+    if not SPLIT_NAME.fullmatch(split):
+        raise HTTPException(status_code=400, detail="split must be letters, digits, - or _.")
     saved, failed = 0, []
     for f in files:
         name = Path(f.filename or "").name
