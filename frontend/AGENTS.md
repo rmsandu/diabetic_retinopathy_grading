@@ -27,6 +27,7 @@ is no longer connected: edit the code here directly. The root `AGENTS.md` (promp
 - AI scores may have no grade: photos the quality gate refused come in `aiUngradable` and are
   shown as "no AI grade" with the reason (`hasAiGrade()` in `src/lib/dr-data.ts`).
 - Sign-in: Google (when the backend has `GOOGLE_CLIENT_ID`), email + password as fallback.
-- `src/integrations/supabase`, `src/integrations/lovable`, `supabase/` and `drizzle/` are
-  leftovers from the Lovable Cloud version. Some are still imported (`src/start.ts`,
-  `src/routes/__root.tsx`), so check imports before removing them.
+- The Lovable Cloud leftovers (Supabase client, drizzle migrations, unused shadcn components,
+  sample images) were removed. Of `src/components/ui/` only `button.tsx` is used; add others
+  back with the shadcn CLI when needed. Some unused packages are still listed in `package.json`
+  (removing them needs `bun install` to rewrite `bun.lock`).
