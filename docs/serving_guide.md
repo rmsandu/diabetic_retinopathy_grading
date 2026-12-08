@@ -138,10 +138,11 @@ configured" is `[ok]` too (it only checks the client ID is set, not the origin).
 
 Re-running step 4 (for example after a code change) sets the service's environment variables to
 the values you exported, so export the same `ALLOWED_EMAILS` etc. again. The database and the
-secrets are kept. `/predict` (one photo in, a grade out; nothing is stored) is open to anyone with
-the URL. To require an `X-API-Key` header for it:
-`gcloud run services update dr-workbench --region europe-west6 --update-env-vars API_KEY=<random>`
-(a re-run of step 4 removes it again).
+secrets are kept.
+
+The model is not reachable from outside: it runs only inside the service, in the import job
+(step 5) and when an admin clicks *Score* (`POST /api/admin/score`). There is no public
+"photo in, grade out" route.
 
 ## Step 5. Load IDRiD into the cloud (~10–20 min)
 
@@ -170,9 +171,6 @@ It can take a few minutes to take effect.
    (ground truth, scoring).
 4. Ask one doctor to sign in from their phone or laptop; they become a clinician automatically.
    Anyone not on `ALLOWED_EMAILS` gets "not on the list of demo users".
-5. Optional, from the 4090: the smoke test with a real photo through the model (it prints the
-   AI grade; the IDRiD label of this test photo is 4):
-   `python3 scripts/smoke_test.py <URL> --signup closed --expect-google --image "data/idrid/B. Disease Grading/1. Original Images/b. Testing Set/IDRiD_001.jpg"`
 
 Change who may sign in later (no rebuild):
 
@@ -251,8 +249,6 @@ Before the model runs, every photo passes a lenient quality gate (`src/quality_g
 - **Older databases** get the nullable grade and the `quality_reason` column on the next start
   (`api/db.py upgrade_ai_scores`). On a SQLite file the `ai_scores` table is recreated, so re-run
   the scoring.
-- `POST /predict` returns `status: "ungradable"`, `pred_grade: null` and the reason in
-  `uncertainty_reason` for such photos.
 
 ## Updating after a code change
 
@@ -291,4 +287,5 @@ bun), commit `frontend/` and `web/` together, re-run step 4.
 - Local / hospital setup: `docs/local_stack_guide.md`
 
 The earlier Supabase/Lovable Cloud path (upload and scoring scripts, `/predict/storage`,
-`supabase/schema.sql`) was removed; it lives only in the git history.
+`supabase/schema.sql`) and the public model route `POST /predict` (left from that path; the
+workbench never called it) were removed; they live only in the git history.

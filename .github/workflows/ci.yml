@@ -132,7 +132,11 @@ jobs:
             -e ALLOW_SIGNUP=0 \
             dr-api:ci
       - name: Smoke test the running container
-        run: python3 scripts/smoke_test.py http://localhost:8080 --wait 120 --signup closed --image ci-artifacts/eye.jpg
+        run: python3 scripts/smoke_test.py http://localhost:8080 --wait 120 --signup closed
+      - name: The model in the image grades a photo (as the import job and /api/admin/score do)
+        run: |
+          docker run --rm -v "$PWD/ci-artifacts/eye.jpg:/tmp/eye.jpg:ro" dr-api:ci \
+            python -c "from src.inference import Predictor, load_image_bytes; p = Predictor.load(); r = p.predict(load_image_bytes(open('/tmp/eye.jpg', 'rb').read())); print(r['status'], r['pred_grade']); assert r['status'] in ('graded', 'ungradable')"
       - name: Container logs
         if: always()
         run: docker logs api 2>&1 | tail -50 || true

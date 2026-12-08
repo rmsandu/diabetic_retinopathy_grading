@@ -416,3 +416,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** CI triggers on push only (a PR shows its head commit's checks) to avoid double runs on a private repo. web/ freshness check ignores _shell.html (build timestamp) and BUILD_INFO. Smoke test only tries a sign-up when the service reports it closed, so it never creates an account on a live service.
 - **Discarded:** ESLint in CI: 60 Prettier formatting errors remain in kept frontend files; formatting the UI is a separate change. Running the real-model test in CI: the weights are not in git.
 - **Notes:** Local: pytest 149 passed (incl. real model), data API 23 passed on Postgres 16, vitest 20 passed, tsc clean (bun 1.4.5 and npm), actionlint clean. Docker not available in this WSL, so the docker job is verified on GitHub.
+
+### Entry 046 — 2026-12-08T13:28:59+01:00
+- **Phase:** Phase 2 - Serving (pre-deploy hardening)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `delete /predict first (after: why is /predict needed when I use /score to run the inference?)`
+- **Adopted:** Removed the public model route POST /predict from api/main.py with its API_KEY check, response helper and disclaimer. The workbench never called it; the model runs only inside the service, in the dr-import job and in POST /api/admin/score (admin only). Smoke test: --image/--api-key/--expect-grade removed; it now checks that /predict answers 404/405. CI docker job: model inference checked by running Predictor inside the built image on a sample photo. Tests: 4 /predict tests and the API-key test removed, new test that the route is gone; the CORS test uses /api/workbench. Serving and local-stack guides updated.
+- **Modified:** Chose deletion over keeping /predict behind an API key: it was a leftover of the Supabase design. A 1.5 MB, 98-megapixel upload raised peak memory from 0.8 to 1.9 GB on CPU (Cloud Run has 2 GiB), and its async handler ran the model on the event loop, blocking the workbench during each prediction.
+- **Discarded:** Option B (API key in Secret Manager) and D (model in a worker thread): not needed without the route. Option C (lower the 50-megapixel image limit for admin uploads) deferred to a separate change; only admins can upload.
+- **Notes:** pytest 146 passed (incl. real model on the 4090).

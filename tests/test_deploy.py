@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("uvicorn")
 pytest.importorskip("sqlalchemy")
-from tests.test_serving import fundus_like, tiny_model_dir  # noqa: F401 - pytest fixture
+from tests.test_serving import tiny_model_dir  # noqa: F401 - pytest fixture
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -58,12 +58,10 @@ def running_api(tmp_path, tiny_model_dir):  # noqa: F811
 
 
 @pytest.mark.skipif(not (REPO / "web/_shell.html").exists(), reason="web/ is not built")
-def test_smoke_script_passes_against_the_running_service(running_api, tmp_path, capsys):
+def test_smoke_script_passes_against_the_running_service(running_api, capsys):
     from scripts.smoke_test import main
 
-    photo = tmp_path / "eye.jpg"
-    fundus_like(3).save(photo)
-    assert main([running_api, "--wait", "60", "--signup", "closed", "--image", str(photo)]) == 0
+    assert main([running_api, "--wait", "60", "--signup", "closed"]) == 0
     out = capsys.readouterr().out
     assert "All checks passed" in out and "FAIL" not in out
 

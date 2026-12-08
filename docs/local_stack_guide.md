@@ -22,8 +22,7 @@ any SQL client works), the API and the model run in **one FastAPI service**, and
               ├── /ground-truth    IDRiD labels (admin only)
               ├── /images/{id}     signed, expiring image links
               ├── /admin/images    upload images (admin)
-              ├── /admin/score     run the model on unscored images (admin)
-              └── /predict         model only (image in, grade out)
+              └── /admin/score     run the model on unscored images (admin)
               │
               ├──► PostgreSQL: users, cases, grades, grade_modifications, ai_scores, ground_truth
               └──► image folder (IMAGE_DIR): idrid/IDRID-I-0001.jpg ...

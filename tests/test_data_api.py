@@ -147,15 +147,6 @@ def test_upload_rejects_non_images(env):
     assert r.json() == {"saved": 0, "failed": ["x.jpg", "y.txt"]}
 
 
-def test_predict_accepts_bearer_api_key_and_returns_grade_alias(env, monkeypatch):
-    c, _ = env
-    monkeypatch.setenv("API_KEY", "k3y")
-    files = {"file": ("e.jpg", jpeg_bytes(fundus_like()), "image/jpeg")}
-    assert c.post("/predict", files=files).status_code == 401
-    r = c.post("/predict", files=files, headers={"Authorization": "Bearer k3y"})
-    assert r.status_code == 200 and r.json()["grade"] == r.json()["pred_grade"]
-
-
 def test_import_script_loads_cases_truth_and_scores(env, tiny_model_dir, capsys):  # noqa: F811
     c, tmp = env
     import scripts.import_idrid_to_db as imp

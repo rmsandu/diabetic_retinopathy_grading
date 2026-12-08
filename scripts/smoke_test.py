@@ -1,13 +1,13 @@
 """Smoke test for a running DR workbench service (local container or Cloud Run). Standard library only.
 
     python scripts/smoke_test.py http://localhost:8080
-    python scripts/smoke_test.py https://dr-workbench-xyz.a.run.app --signup closed --expect-google \
-        --image "data/idrid/B. Disease Grading/1. Original Images/b. Testing Set/IDRiD_001.jpg"
+    python scripts/smoke_test.py https://dr-workbench-xyz.a.run.app --signup closed --expect-google
 
 Checks: /health answers with a model version, / serves the web UI and its assets, /api/config
 answers, the workbench refuses a request without sign-in, sign-up is open/closed as expected, and
-(with --image) /predict grades a photo. The first request waits up to --wait seconds, because a
-Cloud Run instance scaled to zero loads the model before it answers. Exit code 1 if any check fails.
+there is no public model route. It needs no account and changes nothing. The first request waits
+up to --wait seconds, because a Cloud Run instance scaled to zero loads the model before it answers.
+Exit code 1 if any check fails.
 """
 
 from __future__ import annotations
@@ -20,7 +20,6 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from pathlib import Path
 
 
 class Response:
@@ -58,15 +57,6 @@ def wait_for_health(base: str, wait: float) -> Response:
         time.sleep(2)
 
 
-def multipart(field: str, filename: str, content: bytes, content_type: str) -> tuple[bytes, str]:
-    boundary = uuid.uuid4().hex
-    body = (
-        f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{filename}\"\r\n"
-        f"Content-Type: {content_type}\r\n\r\n"
-    ).encode() + content + f"\r\n--{boundary}--\r\n".encode()
-    return body, f"multipart/form-data; boundary={boundary}"
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("base_url")
@@ -75,9 +65,6 @@ def main(argv: list[str] | None = None) -> int:
                     help="expected state of email sign-up (Cloud Run: closed)")
     ap.add_argument("--expect-google", action="store_true", help="Google sign-in must be configured")
     ap.add_argument("--no-ui", action="store_true", help="the service has no web/ build")
-    ap.add_argument("--image", type=Path, help="a fundus photo to send to /predict")
-    ap.add_argument("--api-key", default="", help="API_KEY of the service, if it has one")
-    ap.add_argument("--expect-grade", type=int, help="grade /predict must return for --image")
     args = ap.parse_args(argv)
     base = args.base_url.rstrip("/")
     failures: list[str] = []
@@ -131,20 +118,8 @@ def main(argv: list[str] | None = None) -> int:
         r = request(base + "/api/auth/register", data=body, headers={"Content-Type": "application/json"})
         check(r.status == 403, "email sign-up is refused", f"{r.status}")
 
-    if args.image:
-        body, ctype = multipart("file", args.image.name, args.image.read_bytes(), "image/jpeg")
-        headers = {"Content-Type": ctype}
-        if args.api_key:
-            headers["X-API-Key"] = args.api_key
-        r = request(base + "/predict", data=body, headers=headers)
-        if check(r.status == 200, "/predict grades the photo", f"{r.status} {r.text[:200]}"):
-            p = r.json()
-            print(f"       {args.image.name}: status={p.get('status')} grade={p.get('pred_grade')} "
-                  f"confidence={p.get('confidence')}")
-            check(p.get("status") in ("graded", "ungradable"), "/predict returns a status", str(p)[:200])
-            if args.expect_grade is not None:
-                check(p.get("pred_grade") == args.expect_grade, f"/predict grade is {args.expect_grade}",
-                      f"got {p.get('pred_grade')}")
+    r = request(base + "/predict", data=b"x", headers={"Content-Type": "image/jpeg"})
+    check(r.status in (404, 405), "no public model route (/predict)", f"{r.status}")
 
     print(f"\n{'All checks passed' if not failures else f'{len(failures)} check(s) failed'} for {base}.")
     return 1 if failures else 0

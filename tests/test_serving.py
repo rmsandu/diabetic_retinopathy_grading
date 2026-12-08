@@ -225,45 +225,23 @@ def api_client(tiny_model_dir, monkeypatch):
         yield c, main
 
 
-def test_health_and_predict_upload(api_client):
+def test_health_reports_the_model(api_client):
     c, _ = api_client
     h = c.get("/health").json()
-    assert h["status"] == "ok" and h["labels"]["2"] == "Moderate NPDR"
-    r = c.post("/predict", files={"file": ("eye.jpg", jpeg_bytes(fundus_like()), "image/jpeg")})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["filename"] == "eye.jpg" and "disclaimer" in body
-    assert body["pred_grade"] in range(5) and body["grade_description"]
+    assert h["status"] == "ok" and h["model_version"] and h["labels"]["2"] == "Moderate NPDR"
 
 
-def test_predict_upload_of_a_black_frame_is_ungradable(api_client):
+def test_there_is_no_public_model_route(api_client):
     c, _ = api_client
-    r = c.post("/predict", files={"file": ("black.jpg", jpeg_bytes(Image.new("RGB", (400, 300))), "image/jpeg")})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["status"] == "ungradable" and body["pred_grade"] is None and body["probabilities"] is None
-    assert body["grade_description"] is None and body["quality"]["tier"] == "unusable"
-
-
-def test_predict_rejects_non_images(api_client):
-    c, _ = api_client
-    r = c.post("/predict", files={"file": ("x.txt", b"not an image", "text/plain")})
-    assert r.status_code == 415
-
-
-def test_api_key_is_enforced_when_set(api_client, monkeypatch):
-    c, _ = api_client
-    monkeypatch.setenv("API_KEY", "s3cret")
     files = {"file": ("eye.jpg", jpeg_bytes(fundus_like()), "image/jpeg")}
-    assert c.post("/predict", files=files).status_code == 401
-    assert c.post("/predict", files=files, headers={"X-API-Key": "s3cret"}).status_code == 200
+    assert c.post("/predict", files=files).status_code in (404, 405)
 
 
 def test_cors_allows_localhost_and_blocks_others(api_client):
     c, _ = api_client
-    pre = {"Access-Control-Request-Method": "POST"}
-    ok = c.options("/predict", headers={"Origin": "http://localhost:5173", **pre})
+    pre = {"Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "authorization"}
+    ok = c.options("/api/workbench", headers={"Origin": "http://localhost:5173", **pre})
     assert ok.headers.get("access-control-allow-origin") == "http://localhost:5173"
     for origin in ("https://evil.example.com", "https://dr-review.lovable.app"):
-        bad = c.options("/predict", headers={"Origin": origin, **pre})
+        bad = c.options("/api/workbench", headers={"Origin": origin, **pre})
         assert "access-control-allow-origin" not in bad.headers
