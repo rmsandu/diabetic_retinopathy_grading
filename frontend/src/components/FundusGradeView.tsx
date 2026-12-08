@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CircleCheck,
   ImageOff,
   Lock,
@@ -75,6 +77,9 @@ export function FundusGradeView({
   const [referable, setReferable] = useState<boolean>(existing?.referable ?? false);
   const [comment, setComment] = useState<string>(existing?.comment ?? "");
   const [saveError, setSaveError] = useState<string | null>(null);
+  // Grading form open/closed per photo. Default: open until the photo has a saved grade, so a
+  // graded photo shows its AI comparison right away; the clinician can toggle it at any time.
+  const [formOpenById, setFormOpenById] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setGrade(existing?.grade ?? 0);
@@ -88,6 +93,9 @@ export function FundusGradeView({
   if (!activeCase) return null;
 
   const isUngradable = imageQuality === "ungradable";
+  const formOpen = formOpenById[activeCase.imageId] ?? !existing;
+  const setFormOpen = (open: boolean) =>
+    setFormOpenById((prev) => ({ ...prev, [activeCase.imageId]: open }));
   const revealedAi = getAiScoreIfUnblinded(activeCase.imageId, existing);
   const ungradedNext = cases.find(
     (c) => c.imageId !== activeCase.imageId && !gradesByImage[c.imageId],
@@ -150,6 +158,14 @@ export function FundusGradeView({
       comment,
     });
     onSaveGrade(updated);
+    // Collapse the form so the AI comparison sits right under the saved grade, and bring the
+    // grade summary and the AI result into view together (next to the photo on wide screens).
+    setFormOpen(false);
+    requestAnimationFrame(() =>
+      document
+        .getElementById("grade-panel")
+        ?.scrollIntoView?.({ behavior: "smooth", block: "start" }),
+    );
   };
 
   const filterCss = `${greenChannel ? "url(#red-free-green) " : ""}brightness(${brightness}) contrast(${contrast})`;
@@ -266,7 +282,13 @@ export function FundusGradeView({
           >
             {cases.map((c) => (
               <option key={c.imageId} value={c.imageId}>
-                {c.imageId}{c.eye !== "unknown" ? ` (${c.eye}` : " ("}{c.age !== null ? `, age ${c.age})` : c.split ? `${c.eye !== "unknown" ? ", " : ""}${c.split})` : ")"}
+                {c.imageId}
+                {c.eye !== "unknown" ? ` (${c.eye}` : " ("}
+                {c.age !== null
+                  ? `, age ${c.age})`
+                  : c.split
+                    ? `${c.eye !== "unknown" ? ", " : ""}${c.split})`
+                    : ")"}
               </option>
             ))}
           </select>
@@ -429,245 +451,302 @@ export function FundusGradeView({
         </section>
 
         <section className="space-y-4 lg:col-span-5">
-          <div className="space-y-5 rounded-xl border border-border bg-card p-4">
+          <div
+            id="grade-panel"
+            className="flex scroll-mt-4 flex-col gap-5 rounded-xl border border-border bg-card p-4"
+          >
             <StepHeading
               step="3"
               title="Grade the photo"
-              state={existing ? "done" : canGrade ? "current" : "todo"}
-              hint="Work through 3a–3e, then submit. The AI result appears in step 4."
+              state={canGrade ? "current" : "todo"}
+              hint={
+                formOpen
+                  ? "Work through 3a–3e, then submit. The AI result appears in step 4."
+                  : existing
+                    ? "Your grade is saved. Open the form to change it."
+                    : "Open the form to grade this photo."
+              }
+              action={
+                <button
+                  type="button"
+                  onClick={() => setFormOpen(!formOpen)}
+                  aria-expanded={formOpen}
+                  aria-controls="grade-form"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-secondary/60 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
+                >
+                  {formOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  {formOpen ? "Hide form" : existing ? "Edit grade" : "Show form"}
+                </button>
+              }
             />
 
-            {!canGrade && (
-              <p
-                role="status"
-                className="flex items-start gap-2 rounded-lg border border-primary/50 bg-primary/10 p-3 text-xs text-foreground"
-              >
-                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                <span>{lockedReason}</span>
-              </p>
-            )}
-
-            <div className="space-y-2">
-              <StepHeading
-                step="3a"
-                level={3}
-                title="Image quality"
-                hint="Confirm the photograph can be graded before choosing a DR severity."
-              />
-              <select
-                aria-label="Image quality"
-                value={imageQuality}
-                onChange={(e) => handleImageQualityChange(e.target.value as ImageQuality)}
-                className="w-full rounded-lg border-2 border-primary/50 bg-background px-3 py-2.5 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="good">Good — suitable for grading</option>
-                <option value="adequate">Adequate — suitable for grading</option>
-                <option value="ungradable">Ungradable — grading not possible</option>
-              </select>
-            </div>
-
-            {isUngradable && (
+            {!formOpen && existing && (
               <div
-                role="status"
-                className="flex items-start gap-2.5 rounded-lg border border-grade-2/60 bg-grade-2/10 p-3 text-sm"
+                data-testid="grade-summary"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-background/50 px-3 py-2 text-xs text-muted-foreground"
               >
-                <ImageOff className="mt-0.5 h-5 w-5 shrink-0 text-grade-2" />
-                <div>
-                  <p className="font-semibold text-foreground">Ungradable photograph</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    DR grade, lesions, referral, and comments are locked. Change image quality to
-                    unlock them.
-                  </p>
-                </div>
+                <span className="font-medium text-foreground">Your grade</span>
+                {existing.imageQuality === "ungradable" ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-grade-2 px-2.5 py-0.5 font-semibold text-grade-foreground">
+                    <ImageOff className="h-3.5 w-3.5" aria-hidden="true" /> Ungradable
+                  </span>
+                ) : (
+                  <>
+                    <GradeChip grade={existing.grade} />
+                    <span>{existing.referable ? "Referable" : "Not referable"}</span>
+                  </>
+                )}
+                <span>Quality: {existing.imageQuality}</span>
+                <time dateTime={existing.gradedAt} className="font-mono">
+                  {formatAuditTimestamp(existing.gradedAt)}
+                </time>
               </div>
             )}
 
-            <fieldset disabled={isUngradable} className="space-y-5 disabled:opacity-50">
-              <legend className="sr-only">Clinical DR grading details</legend>
-              <div className="space-y-2">
-                <StepHeading
-                  step="3b"
-                  level={3}
-                  title="DR severity (ICDR scale)"
-                  hint="International Clinical Diabetic Retinopathy severity, grades 0–4."
-                />
-                <fieldset className="space-y-1.5">
-                  <legend className="mb-1 text-xs font-medium text-muted-foreground">
-                    International DR Severity Scale
-                  </legend>
-                  {DR_GRADES.map((g) => (
-                    <label
-                      key={g}
-                      className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm transition-colors ${
-                        isUngradable
-                          ? "cursor-not-allowed border-border bg-background/40 text-muted-foreground"
-                          : grade === g
-                            ? "cursor-pointer border-primary bg-primary/10 text-foreground"
-                            : "cursor-pointer border-border bg-background/40 text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <input
-                          type="radio"
-                          name="dr-grade"
-                          checked={!isUngradable && grade === g}
-                          disabled={isUngradable}
-                          onChange={() => handleGradeChange(g)}
-                          className="accent-primary"
-                        />
-                        <span className="font-mono font-medium">{g}</span>
-                        <span>{DR_LABELS[g]}</span>
-                      </span>
-                      {g >= 2 && <span className="text-[11px] text-muted-foreground">Referable</span>}
-                    </label>
-                  ))}
-                </fieldset>
-              </div>
-
-              <div className="space-y-2">
-                <StepHeading step="3c" level={3} title="Lesions" hint="Optional: tick what you see." />
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      Observed lesions ({lesions.length}/{LESION_OPTIONS.length})
-                    </p>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setLesions([...LESION_OPTIONS])}
-                        disabled={isUngradable || lesions.length === LESION_OPTIONS.length}
-                        className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Select all
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLesions([])}
-                        disabled={isUngradable || lesions.length === 0}
-                        className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
-                      >
-                        Deselect all
-                      </button>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {LESION_OPTIONS.map((item) => (
-                      <label
-                        key={item}
-                        className={`flex items-center gap-2 rounded-md border border-border/70 bg-background/40 px-2.5 py-1.5 text-xs text-foreground ${
-                          isUngradable ? "cursor-not-allowed" : "cursor-pointer"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={lesions.includes(item)}
-                          disabled={isUngradable}
-                          onChange={() => toggleLesion(item)}
-                          className="accent-primary"
-                        />
-                        <span>{item}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </fieldset>
-
-            <div className="space-y-2">
-              <StepHeading
-                step="3d"
-                level={3}
-                title="Referral"
-                hint="Set from the grade (2 or higher is referable); you can override it."
-              />
-              <label
-                aria-live="polite"
-                className={`flex items-center justify-between gap-3 rounded-xl border-2 p-4 transition-colors ${
-                  isUngradable
-                    ? "cursor-not-allowed border-border bg-secondary/40 opacity-70"
-                    : referable
-                      ? "cursor-pointer border-grade-3 bg-grade-3/15"
-                      : "cursor-pointer border-grade-0/60 bg-grade-0/10"
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-3">
-                  {isUngradable ? (
-                    <ImageOff className="h-8 w-8 shrink-0 text-muted-foreground" />
-                  ) : referable ? (
-                    <TriangleAlert className="h-8 w-8 shrink-0 text-grade-3" />
-                  ) : (
-                    <CircleCheck className="h-8 w-8 shrink-0 text-grade-0" />
-                  )}
-                  <span>
-                    <span className="block text-lg font-extrabold uppercase tracking-wide text-foreground">
-                      {isUngradable
-                        ? "Referral not assessed"
-                        : referable
-                          ? "Referable DR"
-                          : "Not referable DR"}
-                    </span>
-                    <span className="mt-0.5 block text-xs text-muted-foreground">
-                      {isUngradable
-                        ? "No referral decision while the image is ungradable"
-                        : referable
-                          ? "Referral indicated · DR grade 2 or higher"
-                          : "Below the DR grade 2 referral threshold"}
-                    </span>
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  aria-label="Referable DR (grade 2 or higher)"
-                  checked={referable}
-                  disabled={isUngradable}
-                  onChange={(e) => setReferable(e.target.checked)}
-                  className="h-5 w-5 shrink-0 accent-primary disabled:cursor-not-allowed"
-                />
-              </label>
-            </div>
-
-            <div className="space-y-2">
-              <StepHeading step="3e" level={3} title="Comment and submit" />
-              <label className="block space-y-1 text-xs text-muted-foreground">
-                <span>Clinical comment</span>
-                <textarea
-                  rows={2}
-                  value={comment}
-                  disabled={isUngradable}
-                  onChange={(e) => setComment(e.target.value)}
-                  placeholder="Optional notes on macula, vessels, or image artefacts..."
-                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/70 disabled:cursor-not-allowed"
-                />
-              </label>
-              {saveError && (
-                <p role="alert" className="text-xs font-medium text-destructive">
-                  {saveError}
+            <div id="grade-form" hidden={!formOpen} className="space-y-5">
+              {!canGrade && (
+                <p
+                  role="status"
+                  className="flex items-start gap-2 rounded-lg border border-primary/50 bg-primary/10 p-3 text-xs text-foreground"
+                >
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                  <span>{lockedReason}</span>
                 </p>
               )}
 
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <button
-                  type="button"
-                  onClick={handleResetForm}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-secondary px-4 py-2.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-secondary/80"
+              <div className="space-y-2">
+                <StepHeading
+                  step="3a"
+                  level={3}
+                  title="Image quality"
+                  hint="Confirm the photograph can be graded before choosing a DR severity."
+                />
+                <select
+                  aria-label="Image quality"
+                  value={imageQuality}
+                  onChange={(e) => handleImageQualityChange(e.target.value as ImageQuality)}
+                  className="w-full rounded-lg border-2 border-primary/50 bg-background px-3 py-2.5 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 >
-                  <RotateCcw className="h-4 w-4" />
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSubmit}
-                  disabled={!canGrade}
-                  className="flex-1 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                  <option value="good">Good — suitable for grading</option>
+                  <option value="adequate">Adequate — suitable for grading</option>
+                  <option value="ungradable">Ungradable — grading not possible</option>
+                </select>
+              </div>
+
+              {isUngradable && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-lg border border-grade-2/60 bg-grade-2/10 p-3 text-sm"
                 >
-                  {isUngradable
-                    ? existing
-                      ? "Update ungradable assessment"
-                      : "Save ungradable assessment"
-                    : existing
-                      ? "Update grade & comparison"
-                      : "Submit grade & reveal AI score"}
-                </button>
+                  <ImageOff className="mt-0.5 h-5 w-5 shrink-0 text-grade-2" />
+                  <div>
+                    <p className="font-semibold text-foreground">Ungradable photograph</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      DR grade, lesions, referral, and comments are locked. Change image quality to
+                      unlock them.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <fieldset disabled={isUngradable} className="space-y-5 disabled:opacity-50">
+                <legend className="sr-only">Clinical DR grading details</legend>
+                <div className="space-y-2">
+                  <StepHeading
+                    step="3b"
+                    level={3}
+                    title="DR severity (ICDR scale)"
+                    hint="International Clinical Diabetic Retinopathy severity, grades 0–4."
+                  />
+                  <fieldset className="space-y-1.5">
+                    <legend className="mb-1 text-xs font-medium text-muted-foreground">
+                      International DR Severity Scale
+                    </legend>
+                    {DR_GRADES.map((g) => (
+                      <label
+                        key={g}
+                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm transition-colors ${
+                          isUngradable
+                            ? "cursor-not-allowed border-border bg-background/40 text-muted-foreground"
+                            : grade === g
+                              ? "cursor-pointer border-primary bg-primary/10 text-foreground"
+                              : "cursor-pointer border-border bg-background/40 text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <input
+                            type="radio"
+                            name="dr-grade"
+                            checked={!isUngradable && grade === g}
+                            disabled={isUngradable}
+                            onChange={() => handleGradeChange(g)}
+                            className="accent-primary"
+                          />
+                          <span className="font-mono font-medium">{g}</span>
+                          <span>{DR_LABELS[g]}</span>
+                        </span>
+                        {g >= 2 && (
+                          <span className="text-[11px] text-muted-foreground">Referable</span>
+                        )}
+                      </label>
+                    ))}
+                  </fieldset>
+                </div>
+
+                <div className="space-y-2">
+                  <StepHeading
+                    step="3c"
+                    level={3}
+                    title="Lesions"
+                    hint="Optional: tick what you see."
+                  />
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        Observed lesions ({lesions.length}/{LESION_OPTIONS.length})
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLesions([...LESION_OPTIONS])}
+                          disabled={isUngradable || lesions.length === LESION_OPTIONS.length}
+                          className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Select all
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLesions([])}
+                          disabled={isUngradable || lesions.length === 0}
+                          className="rounded border border-border bg-secondary/60 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Deselect all
+                        </button>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {LESION_OPTIONS.map((item) => (
+                        <label
+                          key={item}
+                          className={`flex items-center gap-2 rounded-md border border-border/70 bg-background/40 px-2.5 py-1.5 text-xs text-foreground ${
+                            isUngradable ? "cursor-not-allowed" : "cursor-pointer"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={lesions.includes(item)}
+                            disabled={isUngradable}
+                            onChange={() => toggleLesion(item)}
+                            className="accent-primary"
+                          />
+                          <span>{item}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </fieldset>
+
+              <div className="space-y-2">
+                <StepHeading
+                  step="3d"
+                  level={3}
+                  title="Referral"
+                  hint="Set from the grade (2 or higher is referable); you can override it."
+                />
+                <label
+                  aria-live="polite"
+                  className={`flex items-center justify-between gap-3 rounded-xl border-2 p-4 transition-colors ${
+                    isUngradable
+                      ? "cursor-not-allowed border-border bg-secondary/40 opacity-70"
+                      : referable
+                        ? "cursor-pointer border-grade-3 bg-grade-3/15"
+                        : "cursor-pointer border-grade-0/60 bg-grade-0/10"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    {isUngradable ? (
+                      <ImageOff className="h-8 w-8 shrink-0 text-muted-foreground" />
+                    ) : referable ? (
+                      <TriangleAlert className="h-8 w-8 shrink-0 text-grade-3" />
+                    ) : (
+                      <CircleCheck className="h-8 w-8 shrink-0 text-grade-0" />
+                    )}
+                    <span>
+                      <span className="block text-lg font-extrabold uppercase tracking-wide text-foreground">
+                        {isUngradable
+                          ? "Referral not assessed"
+                          : referable
+                            ? "Referable DR"
+                            : "Not referable DR"}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {isUngradable
+                          ? "No referral decision while the image is ungradable"
+                          : referable
+                            ? "Referral indicated · DR grade 2 or higher"
+                            : "Below the DR grade 2 referral threshold"}
+                      </span>
+                    </span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    aria-label="Referable DR (grade 2 or higher)"
+                    checked={referable}
+                    disabled={isUngradable}
+                    onChange={(e) => setReferable(e.target.checked)}
+                    className="h-5 w-5 shrink-0 accent-primary disabled:cursor-not-allowed"
+                  />
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                <StepHeading step="3e" level={3} title="Comment and submit" />
+                <label className="block space-y-1 text-xs text-muted-foreground">
+                  <span>Clinical comment</span>
+                  <textarea
+                    rows={2}
+                    value={comment}
+                    disabled={isUngradable}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="Optional notes on macula, vessels, or image artefacts..."
+                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/70 disabled:cursor-not-allowed"
+                  />
+                </label>
+                {saveError && (
+                  <p role="alert" className="text-xs font-medium text-destructive">
+                    {saveError}
+                  </p>
+                )}
+
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    onClick={handleResetForm}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-secondary px-4 py-2.5 text-sm font-medium text-secondary-foreground transition-colors hover:bg-secondary/80"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={!canGrade}
+                    className="flex-1 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {isUngradable
+                      ? existing
+                        ? "Update ungradable assessment"
+                        : "Save ungradable assessment"
+                      : existing
+                        ? "Update grade & comparison"
+                        : "Submit grade & reveal AI score"}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -675,15 +754,19 @@ export function FundusGradeView({
           <AiResultCard existing={existing} revealedAi={revealedAi} />
 
           {existing && existing.modifications.length > 0 && (
-            <div className="space-y-2.5 rounded-xl border border-border bg-card p-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-foreground">Saved Modifications</h3>
-                <span className="font-mono text-xs text-muted-foreground">
+            <details className="group rounded-xl border border-border bg-card p-4">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
+                <h3 className="text-sm font-semibold text-foreground">Saved modifications</h3>
+                <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
                   {existing.modifications.length}{" "}
                   {existing.modifications.length === 1 ? "entry" : "entries"}
+                  <ChevronDown
+                    className="h-3.5 w-3.5 transition-transform group-open:rotate-180"
+                    aria-hidden="true"
+                  />
                 </span>
-              </div>
-              <ol className="space-y-2">
+              </summary>
+              <ol className="mt-2.5 space-y-2">
                 {[...existing.modifications].reverse().map((mod, idx) => {
                   const version = existing.modifications.length - idx;
                   return (
@@ -713,7 +796,10 @@ export function FundusGradeView({
                         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
                           {mod.userEmail && <span className="truncate">{mod.userEmail}</span>}
                           {mod.modelVersion && (
-                            <span className="truncate font-mono" title="Model of the AI score this grade is compared with">
+                            <span
+                              className="truncate font-mono"
+                              title="Model of the AI score this grade is compared with"
+                            >
                               {mod.modelVersion}
                             </span>
                           )}
@@ -723,7 +809,7 @@ export function FundusGradeView({
                   );
                 })}
               </ol>
-            </div>
+            </details>
           )}
         </section>
       </div>

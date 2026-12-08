@@ -233,8 +233,6 @@ function WorkbenchPreview() {
             {STEPS.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.tab && item.step !== "4";
-              const done =
-                (item.step === "3" || item.step === "4") && Boolean(selectedId && gradesByImage[selectedId]);
               return (
                 <button
                   key={item.step}
@@ -249,7 +247,7 @@ function WorkbenchPreview() {
                       : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
                   }`}
                 >
-                  <StepBadge step={item.step} state={active ? "current" : done ? "done" : "todo"} />
+                  <StepBadge step={item.step} state={active ? "current" : "todo"} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5 text-sm font-medium text-sidebar-foreground">
                       <Icon className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
