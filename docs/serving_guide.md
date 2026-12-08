@@ -107,15 +107,16 @@ GOOGLE_CLIENT_ID=<client id from step 2> ADMIN_EMAILS=you@gmail.com \
 
 ## Step 4. Deploy (one script, ~15–20 min the first time)
 
+Put the settings in `deploy/deploy.env` once (git-ignored, never uploaded); every deploy script
+reads it. `PROJECT_ID` may stay empty if `gcloud config get-value project` is already right.
+
 ```bash
-export PROJECT_ID=<your-project-id>
-export GOOGLE_CLIENT_ID=<client id from step 2>
-export ADMIN_EMAILS=you@gmail.com                    # admins, comma-separated
-export ALLOWED_EMAILS=doc1@gmail.com,doc2@gmail.com  # who may sign in (admins always may)
-# export ALLOWED_DOMAINS=hospital.ch                 # optional, a whole domain
-# export REGION=europe-west6                         # default: Zurich
+cp deploy/deploy.env.example deploy/deploy.env
+nano deploy/deploy.env      # PROJECT_ID, GOOGLE_CLIENT_ID, ADMIN_EMAILS, ALLOWED_EMAILS (real addresses only)
 bash deploy/gcp_deploy.sh
 ```
+
+Exported shell variables still work, but values in `deploy/deploy.env` win over them.
 
 What it does, in order (safe to re-run; it reuses what already exists):
 
@@ -137,8 +138,8 @@ needs no data and no sign-in; every line should be `[ok]`. Before step 6, "Googl
 configured" is `[ok]` too (it only checks the client ID is set, not the origin).
 
 Re-running step 4 (for example after a code change) sets the service's environment variables to
-the values you exported, so export the same `ALLOWED_EMAILS` etc. again. The database and the
-secrets are kept.
+the values in `deploy/deploy.env` (or exported), so keep that file up to date. The database and
+the secrets are kept.
 
 The model is not reachable from outside: it runs only inside the service, in the import job
 (step 5) and when a signed-in user clicks *Score new photos* (`POST /api/score`; it fills in
@@ -148,7 +149,7 @@ missing AI scores and reveals nothing, so blinding holds). There is no public
 ## Step 5. Load IDRiD into the cloud (~10–20 min)
 
 ```bash
-PROJECT_ID=<your-project-id> bash deploy/gcp_import.sh data/idrid
+bash deploy/gcp_import.sh data/idrid          # reads deploy/deploy.env
 ```
 
 This uploads to the bucket (`idrid-raw/`) only the labelled IDRiD data, nothing else from the
@@ -217,7 +218,7 @@ gcloud storage cp gs://<PROJECT>-dr-images/export/dr.sql.gz .
 # the export may first ask you to grant the Cloud SQL service account access to the bucket;
 # gcloud prints the exact command.
 
-PROJECT_ID=<your-project-id> bash deploy/gcp_teardown.sh   # asks before each delete
+bash deploy/gcp_teardown.sh   # reads deploy/deploy.env; asks before each delete
 ```
 
 Cloud SQL is billed for every hour it exists, so do not forget this step. Cloud Run costs only

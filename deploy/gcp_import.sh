@@ -10,9 +10,10 @@
 # The job reads all three from the bucket; it refuses a photo without a metadata row or with a
 # grade that disagrees with the label CSV (scripts/idrid_catalog.load_catalog).
 #
-#   PROJECT_ID=my-project bash deploy/gcp_import.sh data/idrid
+#   bash deploy/gcp_import.sh data/idrid      # settings from deploy/deploy.env
 set -euo pipefail
-PROJECT_ID=${PROJECT_ID:?set PROJECT_ID}
+. "$(dirname "$0")/settings.sh"
+PROJECT_ID=${PROJECT_ID:?set PROJECT_ID in deploy/deploy.env (or gcloud config set project)}
 REGION=${REGION:-europe-west6}
 BUCKET=${BUCKET:-${PROJECT_ID}-dr-images}
 SRC=${1:-data/idrid}

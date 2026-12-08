@@ -11,13 +11,18 @@
 # Before the first run: build the web UI into ./web (deploy/build_web.sh) and create the Google
 # OAuth client (docs/serving_guide.md, step 2).
 #
+#   cp deploy/deploy.env.example deploy/deploy.env   # once; fill in PROJECT_ID, GOOGLE_CLIENT_ID, ...
+#   bash deploy/gcp_deploy.sh
+#
+# Variables exported in the shell also work, e.g.
 #   PROJECT_ID=my-project GOOGLE_CLIENT_ID=xxx.apps.googleusercontent.com \
 #   ADMIN_EMAILS=you@gmail.com bash deploy/gcp_deploy.sh
 set -euo pipefail
+. "$(dirname "$0")/settings.sh"
 
-PROJECT_ID=${PROJECT_ID:?set PROJECT_ID}
-GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID (OAuth client, see the guide)}
-ADMIN_EMAILS=${ADMIN_EMAILS:?set ADMIN_EMAILS (your Google address; comma-separated for several)}
+PROJECT_ID=${PROJECT_ID:?set PROJECT_ID in deploy/deploy.env (or gcloud config set project)}
+GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID in deploy/deploy.env (OAuth client, see the guide)}
+ADMIN_EMAILS=${ADMIN_EMAILS:?set ADMIN_EMAILS in deploy/deploy.env (your Google address; comma-separated for several)}
 ALLOWED_EMAILS=${ALLOWED_EMAILS:-}      # optional allow-list of Google accounts
 ALLOWED_DOMAINS=${ALLOWED_DOMAINS:-}    # optional, e.g. hospital.ch
 REGION=${REGION:-europe-west6}          # Zurich
