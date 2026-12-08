@@ -6,6 +6,7 @@ If this fails after a re-evaluation or a new serving model, rebuild the card:
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 
@@ -54,6 +55,6 @@ def test_served_idrid_curves_are_well_formed(card):
     assert served["modelVersion"].startswith(card["run"] + "@")
     roc = served["roc"]
     assert roc[0] == {"fpr": 0, "tpr": 0, "threshold": 1.0} and (roc[-1]["fpr"], roc[-1]["tpr"]) == (1, 1)
-    assert all(a["fpr"] <= b["fpr"] and a["tpr"] <= b["tpr"] for a, b in zip(roc, roc[1:], strict=False))
+    assert all(a["fpr"] <= b["fpr"] and a["tpr"] <= b["tpr"] for a, b in itertools.pairwise(roc))
     assert 0.5 < served["referableAuc"] <= 1
     assert sum(b["n"] for b in served["reliability"]) == served["n"]

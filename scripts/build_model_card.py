@@ -20,6 +20,7 @@ curve and the reliability diagram of the exact deployed weights.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import re
 from pathlib import Path
@@ -117,7 +118,7 @@ def served_idrid(database_url: str) -> dict | None:
     correct = pred == truth
     edges = np.linspace(0, 1, 11)
     bins, ece = [], 0.0
-    for lo, hi in zip(edges[:-1], edges[1:], strict=True):
+    for lo, hi in itertools.pairwise(edges):
         mask = (conf > lo) & (conf <= hi)
         if mask.any():
             ece += mask.mean() * abs(correct[mask].mean() - conf[mask].mean())
@@ -125,7 +126,7 @@ def served_idrid(database_url: str) -> dict | None:
                          "confidence": r4(conf[mask].mean()), "accuracy": r4(correct[mask].mean())})
     return {
         "modelVersion": versions[0] if len(versions) == 1 else ", ".join(versions),
-        "n": int(len(rows)),
+        "n": len(rows),
         "refusedByQualityGate": int(refused or 0),
         "referableAuc": r4(auc),
         "roc": roc,
