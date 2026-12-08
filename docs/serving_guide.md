@@ -143,7 +143,7 @@ secrets are kept.
 The model is not reachable from outside: it runs only inside the service, in the import job
 (step 5) and when a signed-in user clicks *Score new photos* (`POST /api/score`; it fills in
 missing AI scores and reveals nothing, so blinding holds). There is no public
-"photo in, grade out" route.
+"photo in, grade out" route. See "When the model runs" below.
 
 ## Step 5. Load IDRiD into the cloud (~10–20 min)
 
@@ -151,11 +151,26 @@ missing AI scores and reveals nothing, so blinding holds). There is no public
 PROJECT_ID=<your-project-id> bash deploy/gcp_import.sh data/idrid
 ```
 
-This uploads the original IDRiD folder to the bucket (`idrid-raw/`) and the 2 black EAM example
-frames (`eam-raw/`, from `data/eam/augmented_resized_V2`, or set `EAM_DIR`). Then it runs the
-`dr-import` job on CPU: 510 resized images into the bucket, rows into Cloud SQL, AI scores, and
-the 4 quality-gate examples (below). The script prints
-the command to read the job log. **Check the agreement line matches step 3.**
+This uploads to the bucket (`idrid-raw/`) only the labelled IDRiD data, nothing else from the
+download (no zip, no licence files):
+
+| In the bucket | What |
+|---|---|
+| `idrid-raw/B. Disease Grading/1. Original Images/` | the 516 photos (`.jpg` only) |
+| `idrid-raw/B. Disease Grading/2. Groundtruths/` | the 2 IDRiD label CSVs (DR grade, DME risk) |
+| `idrid-raw/idrid_metadata_synthetic_v1.csv` | synthetic patient ID and age, eye (from `data/splits/idrid/`) |
+| `eam-raw/` | the 2 black EAM example frames (from `data/eam/augmented_resized_V2`, or set `EAM_DIR`) |
+
+If the script finds other files under `idrid-raw/` (left from an earlier upload), it lists them
+with the `gcloud storage rm` command to delete them; the job ignores them.
+
+Uploading scores nothing. The scoring happens afterwards, in the `dr-import` job on CPU, which
+reads the photos and both CSVs from the bucket and, for each of the 510 unique photos (6
+byte-identical copies are dropped): joins photo, label and synthetic metadata (it stops if a photo
+has no metadata row or the grades disagree), writes a 1024 px copy to the bucket, writes the
+`cases` and `ground_truth` rows to Cloud SQL, runs the model on the original photo and stores the
+AI score. Then it adds the 4 quality-gate examples (below), which the quality gate marks
+"ungradable" before the model runs. The script prints the command to read the job log. **Check the agreement line matches step 3.**
 
 ## Step 6. Allow Google sign-in on the Cloud Run URL
 
@@ -226,6 +241,48 @@ written numbers here because they change.
 | Page loads, then "Cannot reach the backend" | Check logs: `gcloud run services logs read dr-workbench --region europe-west6 --limit 50`. |
 | Import job failed | `gcloud run jobs executions list --job dr-import --region europe-west6`, then the logs command `gcp_import.sh` printed. Re-running is safe (it updates existing rows instead of adding duplicates). |
 | First request after a pause is slow | Cold start (model load). Use min-instances 1 on demo day. |
+
+## When the model runs: AI scores are computed in advance
+
+Clicking *Submit grade & reveal AI score* does **not** run the model. Every AI score is computed
+beforehand and stored in the `ai_scores` table; the button only unlocks the stored one:
+
+1. The UI sends your grade to `PUT /api/grades/{image_id}` (`api/data.py`). It stores the grade and
+   an edit-history entry; it does not touch the model.
+2. The UI reloads `GET /api/workbench`. That route returns a stored AI score only for photos you
+   have graded (admins see all). Your grade now exists, so this photo's score is included and shown.
+
+Where the scores are computed: in Google Cloud, on CPU, but **not during deployment**.
+`gcp_deploy.sh` builds and deploys and scores nothing; the scores come from the import job that
+`gcp_import.sh` starts afterwards.
+
+| | Runs on | What it does |
+|---|---|---|
+| `gcp_deploy.sh` (step 4) | Cloud Build, then Cloud Run | Builds the container image (code and model weights), deploys the website and defines the `dr-import` job without running it. **No scoring.** |
+| `gcp_import.sh` (step 5) | **Cloud Run job `dr-import`**: Zurich, 2 CPU, 4 GiB, no GPU; runs once and stops | Reads the original photos from the bucket, runs the model on each, writes the scores to Cloud SQL and prints the agreement with the IDRiD labels. **All 514 stored scores come from here**: 510 IDRiD photos and the 4 quality-gate examples. |
+| _Score new photos_ on the dashboard (`POST /api/score`) | **The website service `dr-workbench`** (Cloud Run, 2 CPU) | Any signed-in user. Scores up to 5 photos that have no AI score yet (for example photos an admin uploaded later), inside the running website. Returns only counts, never a grade. |
+
+The job runs the same container image as the website, only with another command (the import
+script instead of the web server), so the model and the preprocessing are exactly the ones the
+website uses. The 4090 is used only for the optional local check in step 3, which writes to a
+throw-away SQLite file in `/tmp` that is never uploaded: every score in the cloud database was
+computed on CPU in Google Cloud.
+
+The website itself only reads stored scores. A photo without one keeps showing "AI Score:
+Blinded" after it is graded, until someone clicks _Score new photos_.
+
+Why in advance rather than at each click:
+
+- **Blinding is enforced by the server.** The browser never receives a score before the grade is
+  saved, so nothing can leak through the UI.
+- **Every clinician is compared with the same prediction**, not one recomputed per click.
+- **The reveal is instant.** Cloud Run has 2 CPUs and may start from zero instances, so running
+  the model at each click would make every reveal wait several seconds.
+- **The scores are checked before the demo.** The import job compares all of them with the IDRiD
+  labels and prints the agreement (QWK).
+
+The cost: a new model version needs the photos scored again. `POST /api/score` only fills in
+missing scores; it never replaces existing ones.
 
 ## Quality gate: what the AI does with unreadable photos
 

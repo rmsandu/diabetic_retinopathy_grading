@@ -434,3 +434,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** Asked first which meaning of 'score a photo' was wanted (upload+score, score only, or a private quick check); the user chose score only and keeping blinding.
 - **Discarded:** Letting clinicians upload photos (would add cases to the shared study list); a private 'photo in, grade out' check (that was the /predict route removed in Entry 046).
 - **Notes:** pytest data API 22 passed on SQLite and PostgreSQL 16; vitest 24 passed; tsc clean.
+
+### Entry 048 — 2026-12-08T14:42:06+01:00
+- **Phase:** Phase 2 - Serving (cloud data upload)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `explain the deployment process in more detail; what images are scored while uploaded? the images should only be uploaded alongside their ground truth data and the csv file with the synthetic IDs`
+- **Adopted:** deploy/gcp_import.sh uploads an allowlist to gs://BUCKET/idrid-raw/: the .jpg photos of '1. Original Images' (rsync with an exclude regex, no macOS ._ files), the 2 IDRiD label CSVs of '2. Groundtruths', and data/splits/idrid/idrid_metadata_synthetic_v1.csv. Refuses to run if the label folder is missing. Lists objects under idrid-raw/ left from earlier uploads (the zip, licence files) with the gcloud storage rm command, without deleting them. The dr-import job reads the metadata CSV from the bucket (--metadata-csv) instead of the copy baked in the image: gcp_deploy.sh job args updated, and gcp_import.sh passes the same --args at execute time so a job deployed earlier also uses it. Serving guide step 5 explains what is uploaded and that scoring happens in the job, not during upload.
+- **Modified:** Kept the bucket layout ('B. Disease Grading/...') so the label loader and the noisy quality examples find the files unchanged.
+- **Discarded:** Deleting the earlier zip/licence objects automatically: a delete in the cloud is left to the user. Uploading the quality-examples manifest: it is not ground truth and the job reads it from the image.
+- **Notes:** Checked: gcloud rsync dry run selects only .jpg/.JPG and skips ._ files and others; import_idrid_to_db.py run on a staged folder holding only the allowlisted files (516 photos + 3 CSVs) loads the catalog and the 4 quality examples.
