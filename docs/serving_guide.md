@@ -221,9 +221,13 @@ Before the model runs, every photo passes a lenient quality gate (`src/quality_g
 - **Demo examples:** 4 cases with `dataset = 'quality-example'` and no ground truth: 2 real black
   EyePACS frames and 2 IDRiD PDR photos buried in noise (`src/quality_examples.py`). The import adds
   them; `--no-examples` leaves them out.
-- **In the UI:** `/api/workbench` returns refused photos under `aiUngradable`, not `aiScores`,
-  because the built UI expects a grade in every AI score. So for these cases the UI shows no AI
-  grade. Showing "AI: ungradable, retake the photo" needs a change in `retina-review`.
+- **In the UI:** `/api/workbench` returns refused photos under `aiUngradable`, not `aiScores`
+  (a UI built before the gate expects a grade in every AI score). Blinding applies to both. After
+  the clinician saves a grade, the viewer shows "AI grade: Ungradable · no AI grade" and the gate's
+  reason. The case list shows "Ungradable · no AI grade" and agreement "Not assessed". Refused
+  photos are left out of the agreement metrics, and the CSV export writes `ai_grade = ungradable`.
+  A photo graded with a warning shows the warning text under its AI grade. The admin panel lists
+  the refused photos with their reasons.
 - **Older databases** get the nullable grade and the `quality_reason` column on the next start
   (`api/db.py upgrade_ai_scores`). On a SQLite file the `ai_scores` table is recreated, so re-run
   the scoring.
@@ -234,7 +238,8 @@ Before the model runs, every photo passes a lenient quality gate (`src/quality_g
 
 Backend change: `git pull` on the 4090, then re-run step 4 (new revision, same data).
 UI change in `retina-review`: rebuild the committed UI with `bash deploy/build_web.sh ../retina-review`
-(needs bun and the retina-review branch `claude/own-sql-backend`), commit `web/`, re-run step 4.
+(needs bun and the retina-review branch `claude/ai-ungradable-ui`, which builds on
+`claude/own-sql-backend`), commit `web/`, re-run step 4.
 
 ## Where the pieces are
 

@@ -195,7 +195,7 @@ def test_import_adds_quality_examples_stored_as_ungradable(env, tiny_model_dir, 
     wb = c.get("/api/workbench", headers=admin_h).json()
     qc = {x["imageId"] for x in wb["cases"] if x["imageId"].startswith("QC-")}
     assert qc == {"QC-BLACK-01", "QC-BLACK-02", "QC-NOISE-01", "QC-NOISE-02"}
-    assert not qc & set(wb["aiScores"])  # the current UI expects a grade in every aiScores entry
+    assert not qc & set(wb["aiScores"])  # older UIs expect a grade in every aiScores entry
     ung = wb["aiUngradable"]
     assert set(ung) == qc and all(s["grade"] is None and s["confidence"] is None for s in ung.values())
     assert ung["QC-NOISE-01"]["status"] == "ungradable" and "noise" in ung["QC-NOISE-01"]["qualityReason"]
