@@ -1,19 +1,18 @@
-"""FastAPI service for the DR grader (runs on Cloud Run, or locally as the demo fallback).
+"""FastAPI service for the DR grader (runs on Cloud Run, or locally with docker compose / SQLite).
 
 Endpoints
-    GET  /health            model version, device, whether Supabase is configured
+    GET  /health            model version, device
     POST /predict           multipart upload: field "file" = fundus image (JPEG/PNG)
-    POST /predict/storage   JSON {"image_path": "idrid/IDRID-I-0001.jpg", "image_id": "IDRID-I-0001",
-                                  "save": true}  -> reads the image from the Supabase bucket;
-                            with image_id + save, writes the prediction to that table row.
+    /api/...                workbench data API (api/data.py)
+    /                       the built web UI from web/, if present
 
 Environment
     MODEL_DIR                     folder with model.safetensors, config.json,
                                   preprocessor_config.json, calibration.json
-    CORS_ORIGINS                  comma-separated exact origins (e.g. https://my-app.lovable.app)
-    CORS_ORIGIN_REGEX             regex of allowed origins (default: Lovable domains + localhost)
-    API_KEY                       optional; if set, requests need header X-API-Key
-    SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_BUCKET, SUPABASE_TABLE  (for /predict/storage)
+    CORS_ORIGINS                  comma-separated exact origins allowed cross-origin (the UI is
+                                  served from the same origin, so this is only for a dev server)
+    CORS_ORIGIN_REGEX             regex of allowed origins (default: localhost on any port)
+    API_KEY                       optional; if set, /predict needs header X-API-Key
     TORCH_THREADS                 CPU threads for torch (default: all vCPUs)
 """
 
@@ -21,28 +20,23 @@ from __future__ import annotations
 
 import logging
 import os
-from pathlib import Path
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated
 
 import torch
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import UnidentifiedImageError
-from pydantic import BaseModel, Field
 
 from api.data import router as data_router
 from api.db import init_engine
 from src.constants import ICDR_DESCRIPTIONS, ICDR_LABELS
 from src.inference import Predictor, load_image_bytes
-from src.supabase_io import download_image, get_client, supabase_configured, write_prediction
 
 log = logging.getLogger("dr-api")
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
-DEFAULT_ORIGIN_REGEX = (
-    r"https://([a-z0-9-]+\.)*(lovable\.app|lovableproject\.com|lovable\.dev)"
-    r"|http://(localhost|127\.0\.0\.1)(:\d+)?"
-)
+DEFAULT_ORIGIN_REGEX = r"http://(localhost|127\.0\.0\.1)(:\d+)?"
 DISCLAIMER = (
     "Research prototype, not a medical device. Decision support only: a clinician must review "
     "every result."
@@ -79,8 +73,7 @@ def check_api_key(
     x_api_key: str | None = Header(default=None),
     authorization: str | None = Header(default=None),
 ) -> None:
-    """If API_KEY is set, /predict needs it as X-API-Key or as "Authorization: Bearer <key>"
-    (the second form is what the Lovable app's scoring function sends)."""
+    """If API_KEY is set, /predict needs it as X-API-Key or as "Authorization: Bearer <key>"."""
     expected = os.environ.get("API_KEY")
     if not expected:
         return
@@ -98,16 +91,10 @@ def respond(pred: dict, **extra) -> dict:
     return {
         **extra,
         **pred,
-        "grade": grade,  # alias read by the Lovable app ({grade, confidence, model_version})
+        "grade": grade,  # short alias of pred_grade
         "grade_description": ICDR_DESCRIPTIONS[grade] if grade is not None else None,
         "disclaimer": DISCLAIMER,
     }
-
-
-class StorageRequest(BaseModel):
-    image_path: str = Field(..., examples=["idrid/IDRID-I-0001.jpg"])
-    image_id: str | None = Field(None, examples=["IDRID-I-0001"])
-    save: bool = False
 
 
 @app.get("/health")
@@ -119,7 +106,6 @@ def health() -> dict:
         "device": str(p.device),
         "temperature": p.temperature,
         "labels": ICDR_LABELS,
-        "supabase_configured": supabase_configured(),
     }
 
 
@@ -133,25 +119,6 @@ async def predict_upload(file: Annotated[UploadFile, File()]) -> dict:
     except (UnidentifiedImageError, OSError) as exc:
         raise HTTPException(status_code=415, detail="Not a readable image file.") from exc
     return respond(predictor().predict(img), filename=file.filename)
-
-
-@app.post("/predict/storage", dependencies=[Depends(check_api_key)])
-def predict_storage(req: StorageRequest) -> dict:
-    if not supabase_configured():
-        raise HTTPException(status_code=503, detail="Supabase is not configured on this server.")
-    if ".." in req.image_path or req.image_path.startswith("/"):
-        raise HTTPException(status_code=400, detail="Invalid image_path.")
-    client = get_client()
-    try:
-        data = download_image(client, req.image_path)
-    except Exception as exc:
-        raise HTTPException(status_code=404, detail=f"Could not read {req.image_path}.") from exc
-    pred = predictor().predict(load_image_bytes(data))
-    saved = False
-    if req.save and req.image_id:
-        write_prediction(client, req.image_id, pred)
-        saved = True
-    return respond(pred, image_path=req.image_path, image_id=req.image_id, saved=saved)
 
 
 # ---------- web UI (optional) --------------------------------------------------------------------

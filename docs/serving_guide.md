@@ -244,10 +244,11 @@ bun), commit `frontend/` and `web/` together, re-run step 4.
 
 - `deploy/gcp_deploy.sh`, `deploy/gcp_import.sh`, `deploy/gcp_teardown.sh`, `deploy/build_web.sh`
 - `api/` (FastAPI: data routes under `/api`, Google sign-in, serves `web/`), `src/inference.py` (model)
-- `scripts/import_idrid_to_db.py` (validated IDRiD import + scoring)
+- `scripts/import_idrid_to_db.py` (validated IDRiD import + scoring), `scripts/idrid_catalog.py`
+  (joins IDRiD with the frozen metadata, drops the 6 byte-identical pairs)
 - `frontend/` UI source (React + Vite; moved here from the `rmsandu/retina-review` repo with its
   history), `web/` its committed build (see `web/BUILD_INFO`)
 - Local / hospital setup: `docs/local_stack_guide.md`
 
-The earlier Supabase/Lovable Cloud path (`scripts/upload_idrid_to_supabase.py`,
-`scripts/score_supabase.py`, `supabase/schema.sql`) is superseded and no longer needed.
+The earlier Supabase/Lovable Cloud path (upload and scoring scripts, `/predict/storage`,
+`supabase/schema.sql`) was removed; it lives only in the git history.

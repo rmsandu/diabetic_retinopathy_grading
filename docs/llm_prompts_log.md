@@ -398,3 +398,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** web/ rebuilt with npx vite build --config vite.static.config.ts and copied the same way as deploy/build_web.sh, because bun is not installed here.
 - **Discarded:** Removing unused packages from package.json: needs bun to rewrite bun.lock, and build_web.sh uses --frozen-lockfile. Deleting scripts/upload_idrid_to_supabase.py and score_supabase.py: they exist on gpu-swin-training already, so deleting them would add files to this PR; separate cleanup.
 - **Notes:** tsc clean, vitest 15 passed, static build OK and all assets referenced by _shell.html present. eslint: 60 prettier-format errors remain in kept files (441 before, mostly in deleted files).
+
+### Entry 044 — 2026-12-08T10:22:54+01:00
+- **Phase:** Phase 2 - Serving (pre-deploy cleanup)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `before I deploy to google cloud clean up anything else unnecessary`
+- **Adopted:** Branch cleanup-before-deploy from gpu-swin-training (after PR 8). Removed the Supabase/Lovable serving path: src/supabase_io.py, scripts/upload_idrid_to_supabase.py, scripts/score_supabase.py, scripts/check_ai_scores.py (read Lovable CSV exports), POST /predict/storage and supabase_configured in /health, the supabase package in requirements-serve.txt, Lovable domains in the default CORS regex (now localhost only; the UI is same-origin), 8 Supabase/upload tests, docs/.gitkeep and scripts/.gitkeep. The helpers the IDRiD import still needs (load_catalog, resize_jpeg, file_sha256, drop_content_duplicates) moved to scripts/idrid_catalog.py; agreement() moved into import_idrid_to_db.py. New test for the duplicate drop (replaces the upload test that covered it).
+- **Modified:** Kept POST /predict (model API, documented, tested) and its 'grade' alias. Lovable mentions in api/ docstrings and local_stack_guide section 6 kept as history.
+- **Discarded:** Training/evaluation scripts, run logs and reports under models/ and reports/: they are the case-study record, not deployment cruft (the Docker/gcloud ignore files are allowlists, so they never reach the image).
+- **Notes:** Full pytest: 134 passed, run without the supabase package installed. ruff clean on changed files.

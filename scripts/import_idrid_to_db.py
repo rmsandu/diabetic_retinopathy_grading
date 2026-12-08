@@ -1,7 +1,7 @@
 """Load IDRiD into the workbench SQL database (no cloud service involved).
 
 For each of the 510 unique IDRiD photos (6 byte-identical pairs are dropped, see
-upload_idrid_to_supabase.drop_content_duplicates):
+idrid_catalog.drop_content_duplicates):
   1. writes a JPEG copy (longest side --max-side, default 1024) to IMAGE_DIR/idrid/<image_id>.jpg,
   2. upserts a `cases` row with the frozen metadata (data/splits/idrid/idrid_metadata_synthetic_v1.csv:
      patient_id and age SYNTHETIC, eye derived from the optic disc, flags carried over),
@@ -35,8 +35,7 @@ if str(ROOT) not in sys.path:
 
 from api.data import image_dir, store_score
 from api.db import Case, GroundTruth, get_session, init_engine
-from scripts.check_ai_scores import agreement
-from scripts.upload_idrid_to_supabase import (
+from scripts.idrid_catalog import (
     METADATA_CSV,
     drop_content_duplicates,
     file_sha256,
@@ -44,6 +43,21 @@ from scripts.upload_idrid_to_supabase import (
     resize_jpeg,
 )
 from src import quality_examples
+from src.metrics import N_CLASSES, confusion_counts, kappa_from_confusion
+
+
+def agreement(true: np.ndarray, pred: np.ndarray) -> dict:
+    """AI grade vs IDRiD grade: accuracy, QWK, referable (grade >= 2) sensitivity/specificity."""
+    cm = confusion_counts(true, pred, N_CLASSES)
+    ref_t, ref_p = true >= 2, pred >= 2
+    return {
+        "n": len(true),
+        "accuracy": float(np.trace(cm) / cm.sum()),
+        "qwk": kappa_from_confusion(cm, weights="quadratic"),
+        "referable_sensitivity": float((ref_t & ref_p).sum() / max(ref_t.sum(), 1)),
+        "referable_specificity": float((~ref_t & ~ref_p).sum() / max((~ref_t).sum(), 1)),
+        "confusion_matrix": cm.tolist(),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,7 +1,7 @@
-"""Serving pipeline tests with a tiny random-weights SwinV2 and a fake Supabase client.
+"""Serving pipeline tests with a tiny random-weights SwinV2.
 
-No trained weights, network or Supabase project needed: these check plumbing (shapes,
-probabilities, quality gate, API contract, write-back), not model quality.
+No trained weights or network needed: these check plumbing (shapes, probabilities, quality gate,
+API contract, IDRiD catalog), not model quality.
 """
 
 from __future__ import annotations
@@ -65,110 +65,7 @@ def jpeg_bytes(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
-# ---------- fake Supabase ------------------------------------------------------------------
-class _Query:
-    def __init__(self, db, table):
-        self.db, self.table, self.filters, self.payload, self.op = db, table, [], None, "select"
-        self.rng = None
-
-    def select(self, *_):
-        return self
-
-    def is_(self, col, _null):
-        self.filters.append(lambda r: r.get(col) is None)
-        return self
-
-    def eq(self, col, val):
-        self.filters.append(lambda r: r.get(col) == val)
-        return self
-
-    def order(self, col):
-        return self
-
-    def range(self, a, b):
-        self.rng = (a, b)
-        return self
-
-    def update(self, payload):
-        self.op, self.payload = "update", payload
-        return self
-
-    def upsert(self, rows):
-        self.op, self.payload = "upsert", rows
-        return self
-
-    def execute(self):
-        rows = self.db.setdefault(self.table, {})
-        if self.op == "upsert":
-            for r in self.payload:
-                rows.setdefault(r["image_id"], {}).update(r)
-            return type("R", (), {"data": self.payload})
-        hits = [r for r in rows.values() if all(f(r) for f in self.filters)]
-        if self.op == "update":
-            for r in hits:
-                r.update(self.payload)
-        elif self.rng:
-            hits = sorted(hits, key=lambda r: r["image_id"])[self.rng[0] : self.rng[1] + 1]
-        return type("R", (), {"data": [dict(r) for r in hits]})
-
-
-class _Bucket:
-    def __init__(self, store):
-        self.store = store
-
-    def upload(self, path, data, opts=None):
-        self.store[path] = data
-
-    def download(self, path):
-        if path not in self.store:
-            raise KeyError(path)
-        return self.store[path]
-
-    def list(self, prefix="", options=None):
-        """Like Supabase: files directly under prefix (with an id) and sub-folders (id None)."""
-        base = f"{prefix}/" if prefix else ""
-        files, folders = [], set()
-        for path in self.store:
-            if not path.startswith(base):
-                continue
-            rest = path[len(base):]
-            if "/" in rest:
-                folders.add(rest.split("/", 1)[0])
-            else:
-                files.append({"name": rest, "id": path})
-        entries = [{"name": f, "id": None} for f in sorted(folders)] + files
-        o = options or {}
-        start = o.get("offset", 0)
-        return entries[start : start + o.get("limit", 100)]
-
-    def remove(self, paths):
-        for path in paths:
-            self.store.pop(path, None)
-
-
-class _Storage:
-    def __init__(self):
-        self.objects, self.buckets = {}, []
-
-    def list_buckets(self):
-        return [type("B", (), {"name": n}) for n in self.buckets]
-
-    def create_bucket(self, name, options=None):
-        self.buckets.append(name)
-
-    def from_(self, _bucket):
-        return _Bucket(self.objects)
-
-
-class FakeSupabase:
-    def __init__(self):
-        self.db, self.storage = {}, _Storage()
-
-    def table(self, name):
-        return _Query(self.db, name)
-
-
-# ---------- synthetic metadata + upload -----------------------------------------------------
+# ---------- synthetic IDRiD + metadata -----------------------------------------------------
 def make_fake_idrid(root: Path, n_train=3, n_test=2) -> None:
     for split, n, folder, csv_name in [
         ("train", n_train, "a. Training Set", "a. IDRiD_Disease Grading_Training Labels.csv"),
@@ -206,7 +103,7 @@ def write_fake_metadata(path: Path, n_train=3, n_test=2, bad_grade_for=None) -> 
 
 
 def test_catalog_joins_metadata_and_files(tmp_path):
-    from scripts.upload_idrid_to_supabase import load_catalog
+    from scripts.idrid_catalog import load_catalog
 
     make_fake_idrid(tmp_path / "idrid")
     write_fake_metadata(tmp_path / "meta.csv")
@@ -231,99 +128,19 @@ def test_catalog_matches_committed_metadata_columns():
         assert col in header
 
 
-def test_upload_script_with_fake_supabase(tmp_path, monkeypatch):
-    import scripts.upload_idrid_to_supabase as up
+def test_identical_files_inside_idrid_are_kept_once(tmp_path):
+    from scripts.idrid_catalog import drop_content_duplicates, file_sha256, load_catalog
 
     make_fake_idrid(tmp_path / "idrid")
     write_fake_metadata(tmp_path / "meta.csv")
-    fake = FakeSupabase()
-    monkeypatch.setattr(up, "get_client", lambda: fake)
-    rc = up.main(["--idrid-dir", str(tmp_path / "idrid"), "--metadata-csv", str(tmp_path / "meta.csv"),
-                  "--max-side", "512"])
-    assert rc == 0
-    rows = fake.db["fundus_images"]
-    assert set(rows) == {f"IDRID-I-{k:04d}" for k in range(1, 6)}
-    r = rows["IDRID-I-0005"]
-    assert r["image_path"] == "idrid/IDRID-I-0005.jpg" and r["source_folder"] == "b. Testing Set"
-    assert r["true_grade"] == 2 and r["patient_id_synthetic"] is True and "file_path" not in r
-    assert max(r["width"], r["height"]) == 512
-    assert set(fake.storage.objects) == {row["image_path"] for row in rows.values()}
-    assert fake.storage.buckets == ["fundus-images"]
-
-
-# ---------- duplicate guard -----------------------------------------------------------------
-def _run_upload(up, tmp_path, *extra):
-    return up.main(["--idrid-dir", str(tmp_path / "idrid"), "--metadata-csv", str(tmp_path / "meta.csv"),
-                    "--max-side", "512", *extra])
-
-
-@pytest.fixture
-def uploader(tmp_path, monkeypatch):
-    import scripts.upload_idrid_to_supabase as up
-
-    make_fake_idrid(tmp_path / "idrid")
-    write_fake_metadata(tmp_path / "meta.csv")
-    fake = FakeSupabase()
-    monkeypatch.setattr(up, "get_client", lambda: fake)
-    monkeypatch.setattr(up, "FINGERPRINT_CACHE", tmp_path / "no_cache.npz")
-    return up, fake
-
-
-def test_upload_twice_skips_and_adds_nothing(uploader, tmp_path, capsys):
-    up, fake = uploader
-    assert _run_upload(up, tmp_path) == 0
-    objects, rows = dict(fake.storage.objects), {k: dict(v) for k, v in fake.db["fundus_images"].items()}
-    assert all(len(r["source_sha256"]) == 64 for r in rows.values())
-    assert _run_upload(up, tmp_path) == 0
-    assert "Skipped 5 images" in capsys.readouterr().out
-    assert fake.storage.objects == objects and fake.db["fundus_images"] == rows
-    assert _run_upload(up, tmp_path, "--check") == 0
-
-
-def test_identical_files_inside_idrid_are_uploaded_once(uploader, tmp_path, capsys):
-    up, fake = uploader
     src = tmp_path / "idrid/B. Disease Grading/1. Original Images"
     (src / "b. Testing Set/IDRiD_002.jpg").write_bytes((src / "a. Training Set/IDRiD_003.jpg").read_bytes())
-    assert _run_upload(up, tmp_path) == 0
-    assert "IDRID-I-0005" not in fake.db["fundus_images"]  # b/IDRiD_002 = a/IDRiD_003 (IDRID-I-0003)
-    assert len(fake.storage.objects) == 4
-    assert "IDRID-I-0005 (b. IDRiD_002" in capsys.readouterr().out
-
-
-def test_manual_upload_is_detected_blocked_and_removable(uploader, tmp_path, capsys):
-    up, fake = uploader
-    original = tmp_path / "idrid/B. Disease Grading/1. Original Images/a. Training Set/IDRiD_002.jpg"
-    copy = Image.open(original).convert("RGB")
-    copy.thumbnail((700, 700))  # resized + re-encoded, as a dashboard upload of a smaller copy
-    fake.storage.buckets.append("fundus-images")  # created by hand in the dashboard
-    fake.storage.objects["IDRiD_002.jpg"] = jpeg_bytes(copy)
-    fake.storage.objects["manual/original.jpg"] = original.read_bytes()  # byte-identical copy
-    fake.storage.objects["notes/other.jpg"] = jpeg_bytes(fundus_like(999))  # not an IDRiD image
-
-    assert _run_upload(up, tmp_path, "--check") == 1
-    out = capsys.readouterr().out
-    assert "'IDRiD_002.jpg' is IDRID-I-0002" in out and "'manual/original.jpg' is IDRID-I-0002" in out
-    assert "'notes/other.jpg' matches no IDRiD image" in out
-
-    assert _run_upload(up, tmp_path) == 2  # stops before writing anything
-    assert not fake.db.get("fundus_images")
-
-    assert _run_upload(up, tmp_path, "--remove-duplicates") == 0
-    assert "IDRiD_002.jpg" not in fake.storage.objects and "manual/original.jpg" not in fake.storage.objects
-    assert "notes/other.jpg" in fake.storage.objects
-    assert len(fake.db["fundus_images"]) == 5
-
-
-def test_duplicate_row_blocks_upload_and_is_never_deleted(uploader, tmp_path, capsys):
-    up, fake = uploader
-    assert _run_upload(up, tmp_path) == 0
-    dup = dict(fake.db["fundus_images"]["IDRID-I-0002"], image_id="MANUAL-1", image_path="manual/x.jpg")
-    fake.db["fundus_images"]["MANUAL-1"] = dup
-    assert _run_upload(up, tmp_path, "--remove-duplicates") == 2
-    out = capsys.readouterr().out
-    assert "row MANUAL-1: same IDRiD file as IDRID-I-0002" in out
-    assert "delete from public.fundus_images where image_id in ('MANUAL-1')" in out
-    assert "MANUAL-1" in fake.db["fundus_images"]
+    rows = load_catalog(tmp_path / "idrid", tmp_path / "meta.csv")
+    for r in rows:
+        r["source_sha256"] = file_sha256(r["file_path"])
+    kept, dropped = drop_content_duplicates(rows)
+    assert len(kept) == 4 and "IDRID-I-0005" not in {r["image_id"] for r in kept}
+    assert [(a["image_id"], b["image_id"]) for a, b in dropped] == [("IDRID-I-0003", "IDRID-I-0005")]
 
 
 def make_fake_eam_black(eam_dir: Path) -> None:
@@ -458,58 +275,11 @@ def test_api_key_is_enforced_when_set(api_client, monkeypatch):
     assert c.post("/predict", files=files, headers={"X-API-Key": "s3cret"}).status_code == 200
 
 
-def test_cors_allows_lovable_and_blocks_others(api_client):
+def test_cors_allows_localhost_and_blocks_others(api_client):
     c, _ = api_client
     pre = {"Access-Control-Request-Method": "POST"}
-    ok = c.options("/predict", headers={"Origin": "https://dr-review.lovable.app", **pre})
-    assert ok.headers.get("access-control-allow-origin") == "https://dr-review.lovable.app"
-    bad = c.options("/predict", headers={"Origin": "https://evil.example.com", **pre})
-    assert "access-control-allow-origin" not in bad.headers
-
-
-def test_predict_storage_reads_and_saves(api_client, monkeypatch):
-    c, main = api_client
-    fake = FakeSupabase()
-    fake.storage.objects["idrid/IDRID-I-0001.jpg"] = jpeg_bytes(fundus_like())
-    fake.table("fundus_images").upsert([{"image_id": "IDRID-I-0001", "pred_grade": None}]).execute()
-    monkeypatch.setattr(main, "get_client", lambda: fake)
-    monkeypatch.setattr(main, "supabase_configured", lambda: True)
-
-    r = c.post("/predict/storage", json={"image_path": "idrid/IDRID-I-0001.jpg",
-                                         "image_id": "IDRID-I-0001", "save": True})
-    assert r.status_code == 200, r.text
-    assert r.json()["saved"] is True
-    row = fake.db["fundus_images"]["IDRID-I-0001"]
-    assert row["pred_grade"] == r.json()["pred_grade"] and row["model_version"]
-    assert c.post("/predict/storage", json={"image_path": "missing.jpg"}).status_code == 404
-    assert c.post("/predict/storage", json={"image_path": "../etc/passwd"}).status_code == 400
-
-
-def test_batch_scorer_writes_back(tiny_model_dir, monkeypatch, capsys):
-    import scripts.score_supabase as sc
-
-    fake = FakeSupabase()
-    rows = []
-    for i in range(3):
-        path = f"idrid/IDRID-I-000{i}.jpg"
-        fake.storage.objects[path] = jpeg_bytes(fundus_like(i))
-        rows.append({"image_id": f"IDRID-I-000{i}", "image_path": path, "true_grade": i})
-    fake.table("fundus_images").upsert(rows).execute()
-    monkeypatch.setattr(sc, "get_client", lambda: fake)
-
-    assert sc.main(["--model-dir", str(tiny_model_dir), "--device", "cpu", "--batch-size", "2"]) == 0
-    stored = fake.db["fundus_images"]
-    assert all(r["predicted_at"] and r["probabilities"] for r in stored.values())
-    assert "QWK=" in capsys.readouterr().out
-
-
-def test_check_ai_scores_reads_numbers_and_labels(tmp_path, capsys):
-    from scripts.check_ai_scores import main
-
-    p = tmp_path / "export.csv"
-    p.write_text("true_grade,pred_label\n0,No DR\n2,Moderate NPDR\n4,Severe NPDR\n3,\n1,No DR\n")
-    assert main([str(p), "--pred-col", "pred_label"]) == 0
-    out = capsys.readouterr().out
-    assert "compared: 4" in out and "without AI grade (ungradable/unscored): 1" in out
-    assert "qwk" in out
-    assert main([str(p), "--pred-col", "missing"]) == 1
+    ok = c.options("/predict", headers={"Origin": "http://localhost:5173", **pre})
+    assert ok.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    for origin in ("https://evil.example.com", "https://dr-review.lovable.app"):
+        bad = c.options("/predict", headers={"Origin": origin, **pre})
+        assert "access-control-allow-origin" not in bad.headers
