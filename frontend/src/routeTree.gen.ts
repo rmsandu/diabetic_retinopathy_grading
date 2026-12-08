@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as ModelRouteImport } from './routes/model'
 import { Route as AuthenticatedWorkbenchRouteImport } from './routes/_authenticated/workbench'
 
 const IndexRoute = IndexRouteImport.update({
@@ -28,6 +29,11 @@ const AuthRoute = AuthRouteImport.update({
   path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ModelRoute = ModelRouteImport.update({
+  id: '/model',
+  path: '/model',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedWorkbenchRoute = AuthenticatedWorkbenchRouteImport.update({
   id: '/workbench',
   path: '/workbench',
@@ -37,11 +43,13 @@ const AuthenticatedWorkbenchRoute = AuthenticatedWorkbenchRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/model': typeof ModelRoute
   '/workbench': typeof AuthenticatedWorkbenchRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/model': typeof ModelRoute
   '/workbench': typeof AuthenticatedWorkbenchRoute
 }
 export interface FileRoutesById {
@@ -49,21 +57,28 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
+  '/model': typeof ModelRoute
   '/_authenticated/workbench': typeof AuthenticatedWorkbenchRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/workbench'
+  fullPaths: '/' | '/auth' | '/model' | '/workbench'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/workbench'
+  to: '/' | '/auth' | '/model' | '/workbench'
   id:
-    '__root__' | '/' | '/_authenticated' | '/auth' | '/_authenticated/workbench'
+    | '__root__'
+    | '/'
+    | '/_authenticated'
+    | '/auth'
+    | '/model'
+    | '/_authenticated/workbench'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  ModelRoute: typeof ModelRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -87,6 +102,13 @@ declare module '@tanstack/react-router' {
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/model': {
+      id: '/model'
+      path: '/model'
+      fullPath: '/model'
+      preLoaderRoute: typeof ModelRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/workbench': {
@@ -114,6 +136,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  ModelRoute: ModelRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

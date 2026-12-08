@@ -66,8 +66,10 @@ const SCORE_KEYS: Record<RequiredKeys<AiScoreRecord>, true> = {
 const WORKBENCH_KEYS: Record<RequiredKeys<WorkbenchData>, true> = {
   userId: true,
   isAdmin: true,
+  email: true,
   fullName: true,
   doctorId: true,
+  profileComplete: true,
   cases: true,
   grades: true,
   aiScores: true,
@@ -146,5 +148,22 @@ describe("backend /api/workbench response (fixture)", () => {
     setLoadedAiScores(data.aiScores, data.aiUngradable);
     const lines = buildGradesCsv(data.cases, data.grades).trim().split("\n");
     expect(lines).toHaveLength(1 + Object.keys(data.grades).length);
+  });
+
+  it("carries the audit metadata: sign-in email and model version on every grade and edit", () => {
+    expect(data.profileComplete).toBe(true);
+    for (const g of Object.values(data.grades)) {
+      expect(g.userEmail).toBe(data.email);
+      expect(g.modelVersion).toBeTruthy();
+      for (const m of g.modifications) {
+        expect(m.userEmail).toBe(data.email);
+        expect(m.modelVersion).toBeTruthy();
+      }
+    }
+    setLoadedAiScores(data.aiScores, data.aiUngradable);
+    const [header, row] = buildGradesCsv(data.cases, data.grades).split("\n");
+    expect(header).toContain("user_email");
+    expect(header).toContain("model_version");
+    expect(row).toContain(data.email);
   });
 });

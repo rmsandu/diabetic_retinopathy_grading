@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { FundusGradeView } from "@/components/FundusGradeView";
 import { SAMPLE_CASES } from "@/lib/dr-data";
 
-function renderGradeView() {
+function renderGradeView(props: { canGrade?: boolean; onSaveGrade?: () => void } = {}) {
   render(
     <FundusGradeView
       cases={SAMPLE_CASES.slice(0, 1)}
@@ -12,19 +12,50 @@ function renderGradeView() {
       doctorId="DR-001"
       gradesByImage={{}}
       onSelectId={() => {}}
-      onSaveGrade={vi.fn()}
+      onSaveGrade={props.onSaveGrade ?? vi.fn()}
+      canGrade={props.canGrade ?? true}
     />,
   );
 }
 
+const follows = (a: Element, b: Element) =>
+  Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
 describe("image quality and grading workflow", () => {
-  it("places image quality before DR grading", () => {
+  it("numbers the steps in order: 3a quality, 3b ICDR grade, 3c lesions, 3d referral, 3e submit, 4 AI", () => {
     renderGradeView();
 
-    const quality = screen.getByLabelText("Image quality");
-    const grading = screen.getByRole("heading", { name: "Clinical DR Grading" });
+    const steps = [
+      screen.getByRole("heading", { name: /Step 3a: Image quality/ }),
+      screen.getByLabelText("Image quality"),
+      screen.getByRole("heading", { name: /Step 3b: DR severity/ }),
+      screen.getByRole("heading", { name: /Step 3c: Lesions/ }),
+      screen.getByRole("heading", { name: /Step 3d: Referral/ }),
+      screen.getByRole("checkbox", { name: "Referable DR (grade 2 or higher)" }),
+      screen.getByRole("heading", { name: /Step 3e: Comment and submit/ }),
+      screen.getByRole("button", { name: "Submit grade & reveal AI score" }),
+      screen.getByRole("heading", { name: /Step 4: Compare with AI/ }),
+    ];
+    for (let i = 1; i < steps.length; i++) expect(follows(steps[i - 1]!, steps[i]!)).toBe(true);
+  });
 
-    expect(quality.compareDocumentPosition(grading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  it("cannot submit until the clinician's details are saved", () => {
+    const onSave = vi.fn();
+    renderGradeView({ canGrade: false, onSaveGrade: onSave });
+
+    expect(screen.getByRole("status")).toHaveTextContent(/Save your name and doctor ID/);
+    const submit = screen.getByRole("button", { name: "Submit grade & reveal AI score" });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("submits once the details are saved", () => {
+    const onSave = vi.fn();
+    renderGradeView({ onSaveGrade: onSave });
+    fireEvent.click(screen.getByRole("radio", { name: /Moderate NPDR/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Submit grade & reveal AI score" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ grade: 2, referable: true, doctorId: "DR-001" }));
   });
 
   it("locks every grading option while the photograph is ungradable", () => {

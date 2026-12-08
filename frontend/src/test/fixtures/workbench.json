@@ -1,8 +1,10 @@
 {
   "userId": "user-clinician",
   "isAdmin": false,
+  "email": "doc@example.org",
   "fullName": "Dr A",
   "doctorId": "D-7",
+  "profileComplete": true,
   "cases": [
     {
       "imageId": "BLACK_001",
@@ -37,6 +39,8 @@
       "imageQuality": "good",
       "referable": true,
       "comment": "second look",
+      "userEmail": "doc@example.org",
+      "modelVersion": "clean_v1_A_ce_512@fixture",
       "gradedAt": "2026-12-08T10:00:00+00:00",
       "modifications": [
         {
@@ -49,7 +53,9 @@
           ],
           "imageQuality": "good",
           "referable": true,
-          "comment": "first look"
+          "comment": "first look",
+          "userEmail": "doc@example.org",
+          "modelVersion": "clean_v1_A_ce_512@fixture"
         },
         {
           "timestamp": "2026-12-08T10:00:00+00:00",
@@ -61,7 +67,9 @@
           ],
           "imageQuality": "good",
           "referable": true,
-          "comment": "second look"
+          "comment": "second look",
+          "userEmail": "doc@example.org",
+          "modelVersion": "clean_v1_A_ce_512@fixture"
         }
       ]
     },
@@ -76,6 +84,8 @@
       "imageQuality": "ungradable",
       "referable": false,
       "comment": "first look",
+      "userEmail": "doc@example.org",
+      "modelVersion": "clean_v1_A_ce_512@fixture",
       "gradedAt": "2026-12-08T10:00:00+00:00",
       "modifications": [
         {
@@ -88,7 +98,9 @@
           ],
           "imageQuality": "ungradable",
           "referable": false,
-          "comment": "first look"
+          "comment": "first look",
+          "userEmail": "doc@example.org",
+          "modelVersion": "clean_v1_A_ce_512@fixture"
         }
       ]
     }

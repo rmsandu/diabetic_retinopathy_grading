@@ -4,8 +4,12 @@ import type { AiScoreRecord, ClinicianGradeRecord, DRGrade, FundusCase } from "@
 export interface WorkbenchData {
   userId: string;
   isAdmin: boolean;
+  /** Sign-in email of this account. */
+  email: string;
   fullName: string;
   doctorId: string;
+  /** Name and doctor ID are saved on the server; grading is allowed only then. */
+  profileComplete: boolean;
   cases: FundusCase[];
   grades: Record<string, ClinicianGradeRecord>;
   aiScores: Record<string, AiScoreRecord>;

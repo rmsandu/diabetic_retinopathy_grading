@@ -78,14 +78,15 @@ describe("AI scores refused by the quality gate", () => {
     renderView();
     expect(screen.getByText("Ungradable · no AI grade")).toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent("extremely noisy");
-    expect(screen.queryByText(/Confidence:/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ai-confidence")).not.toBeInTheDocument();
     expect(screen.queryByText(/Agree/)).not.toBeInTheDocument();
   });
 
   it("shows the quality warning next to a graded AI score", () => {
     setLoadedAiScores({ [CASE.imageId]: WARNED });
     renderView();
-    expect(screen.getByText(/Confidence: 90\.0%/)).toBeInTheDocument();
+    expect(screen.getByTestId("ai-confidence")).toHaveTextContent("90.0%");
+    expect(screen.getByRole("link", { name: "swinv2-tiny" })).toHaveAttribute("href", "/model");
     expect(screen.getByRole("note")).toHaveTextContent("tends to grade too low");
   });
 

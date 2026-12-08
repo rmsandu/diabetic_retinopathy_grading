@@ -20,6 +20,10 @@ export interface GradeModification {
   imageQuality: ImageQuality;
   referable: boolean;
   comment: string;
+  /** Sign-in email of the account that saved this entry (set by the backend). */
+  userEmail?: string | null;
+  /** Model version of the AI score this grade is compared with (set by the backend). */
+  modelVersion?: string | null;
 }
 
 export interface ClinicianGradeRecord {
@@ -33,6 +37,8 @@ export interface ClinicianGradeRecord {
   comment: string;
   gradedAt: string;
   modifications: GradeModification[];
+  userEmail?: string | null;
+  modelVersion?: string | null;
 }
 
 /** The model's score for one image. `grade` and `confidence` are null when the backend's quality
@@ -343,6 +349,7 @@ export function buildGradesCsv(
   const header = [
     "doctor_id",
     "clinician_name",
+    "user_email",
     "image_id",
     "patient_id",
     "eye",
@@ -353,6 +360,7 @@ export function buildGradesCsv(
     "lesions",
     "ai_grade",
     "ai_confidence",
+    "model_version",
     "comment",
     "modification_count",
     "graded_at",
@@ -367,6 +375,7 @@ export function buildGradesCsv(
       [
         g.doctorId,
         g.clinicianName,
+        g.userEmail ?? "",
         c.imageId,
         c.patientId,
         c.eye,
@@ -377,6 +386,7 @@ export function buildGradesCsv(
         g.lesions.join("; "),
         hasAiGrade(ai) ? ai.grade : ai ? "ungradable" : "",
         hasAiGrade(ai) ? ai.confidence.toFixed(3) : "",
+        g.modelVersion ?? ai?.modelVersion ?? "",
         g.comment,
         g.modifications.length,
         g.gradedAt,

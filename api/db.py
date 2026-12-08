@@ -97,6 +97,8 @@ class Grade(Base):
     lesions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     referable: Mapped[bool | None] = mapped_column(Boolean)
     comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    user_email: Mapped[str | None] = mapped_column(Text)  # sign-in email at the time of grading
+    model_version: Mapped[str | None] = mapped_column(Text)  # model whose AI score it is compared with
     graded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     __table_args__ = (
         UniqueConstraint("image_id", "user_id", name="grades_image_user_key"),
@@ -119,6 +121,8 @@ class GradeModification(Base):
     lesions: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     referable: Mapped[bool | None] = mapped_column(Boolean)
     comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    user_email: Mapped[str | None] = mapped_column(Text)
+    model_version: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -173,6 +177,7 @@ def init_engine(url: str | None = None):
     _Session = sessionmaker(bind=_engine, expire_on_commit=False)
     Base.metadata.create_all(_engine)
     upgrade_ai_scores(_engine)
+    upgrade_grades(_engine)
     return _engine
 
 
@@ -200,6 +205,32 @@ def upgrade_ai_scores(engine) -> None:
         conn.execute(text("alter table ai_scores add column if not exists quality_reason text"))
         conn.execute(text("alter table ai_scores alter column grade drop not null"))
         conn.execute(text("alter table ai_scores alter column confidence drop not null"))
+
+
+GRADE_AUDIT_COLUMNS = ("user_email", "model_version")
+
+
+def upgrade_grades(engine) -> None:
+    """Add the audit columns (sign-in email, model version) to grades tables created before them
+    (idempotent). Existing rows get the email of the account that saved them; their model version
+    stays empty because it was not recorded at the time."""
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    for table in ("grades", "grade_modifications"):
+        if not insp.has_table(table):
+            continue
+        have = {c["name"] for c in insp.get_columns(table)}
+        missing = [c for c in GRADE_AUDIT_COLUMNS if c not in have]
+        if not missing:
+            continue
+        with engine.begin() as conn:
+            for col in missing:
+                conn.execute(text(f"alter table {table} add column {col} text"))
+            if "user_email" in missing:
+                conn.execute(text(f"update {table} set user_email = "
+                                  f"(select email from users where users.id = {table}.user_id)"))
+        log.warning("%s: added %s", table, ", ".join(missing))
 
 
 def get_session() -> Iterator[Session]:
