@@ -381,3 +381,11 @@ python3 scripts/log_prompt.py \
 - **Modified:** Backend contract kept as it was (aiScores graded only, aiUngradable apart), so an older UI build still works; only the comments changed.
 - **Discarded:** Merging refused photos into aiScores on the backend (would break the UI build already deployed). Marking warned photos as uncertain (still a user decision from entry 039).
 - **Notes:** Checked in headless Chromium against the API with the real model (clean_v1_A_ce_512) on 6 IDRiD photos + the 2 noisy examples (black EAM frames missing locally) and one warning set by hand in the scratch DB; no console errors. tsc clean, vitest 15 passed (4 new), backend test_data_api 12 passed.
+
+### Entry 042 — 2026-12-08T01:26:24+01:00
+- **Phase:** Phase 2 - Serving (one repo for UI and backend)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `can't we work directly with the ui in gpu-swin-training??? isn't there an easier way than having 2 repos???`
+- **Adopted:** UI source moved into frontend/ with git subtree (retina-review branch claude/ai-ungradable-ui @ 948582b, full history kept). deploy/build_web.sh now builds frontend/ by default (bash deploy/build_web.sh); BUILD_INFO names the last commit touching frontend/. Serving and local-stack guides, api/main.py comment and frontend/AGENTS.md (Lovable block and Lovable Cloud/RLS notes replaced by how the UI talks to ../api) updated. The committed web/ build stays, so the 4090 and the Mac need no bun.
+- **Modified:** Rebuilding from frontend/ produced byte-identical assets to the build from the separate repo, so web/ only gets a new BUILD_INFO. Docker/gcloud ignore files are allowlists, so frontend/ (and node_modules) never enter the image or the Cloud Build upload.
+- **Discarded:** A multi-stage Dockerfile that builds the UI with bun (would remove the committed web/ but needs bun in every build; can come later). Deleting the Lovable/Supabase leftovers in frontend/ (some still imported; separate cleanup). Archiving the retina-review repo (the user's call).

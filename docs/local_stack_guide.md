@@ -2,7 +2,7 @@
 
 The workbench no longer depends on Lovable Cloud. The data lives in **PostgreSQL** (plain SQL,
 any SQL client works), the API and the model run in **one FastAPI service**, and the frontend
-(repo `retina-review`) talks only to that API. The same setup runs:
+(source in `frontend/`) talks only to that API. The same setup runs:
 
 | Where | How |
 |---|---|
@@ -12,7 +12,7 @@ any SQL client works), the API and the model run in **one FastAPI service**, and
 
 ```
  Browser ──► one URL (http://localhost:8080 or the Cloud Run URL)
-               │  /        the web UI (retina-review, built into ./web)
+               │  /        the web UI (frontend/, built into ./web)
                │  /api/*   fetch + Bearer token
                ▼
             FastAPI  (this repo, api/)        all data routes below live under /api
@@ -56,11 +56,11 @@ gate" section of `docs/serving_guide.md`). Inside the container `data/eam` is no
 the 2 noisy examples are added. Add `--eam-dir <folder>` with the EAM images mounted to get the 2
 black frames as well, or `--no-examples` to skip all 4.
 
-**The web UI is served by the same container**, so there is one address. Build it once before
-`docker compose up --build` (needs [bun](https://bun.sh) and the `retina-review` repo next to this one):
+**The web UI is served by the same container**, so there is one address. The built UI is
+committed in `web/`; rebuild it only after changing `frontend/` (needs [bun](https://bun.sh)):
 
 ```bash
-bash deploy/build_web.sh ../retina-review    # -> ./web (git-ignored), baked into the image
+bash deploy/build_web.sh                     # frontend/ -> ./web, baked into the image
 docker compose up -d --build
 docker compose exec api python -m api.manage create-user --email you@example.org --role admin
 ```
@@ -72,7 +72,7 @@ Google sign-in also works locally if you set `GOOGLE_CLIENT_ID` in `.env` and ad
 `http://localhost:8080` to the OAuth client's origins; without internet, email + password still works.
 
 For UI development with hot reload instead: `VITE_API_URL=http://localhost:8080/api bunx vite dev --port 5173`
-in `retina-review` (port 5173 because the API has 8080).
+in `frontend/` (port 5173 because the API has 8080).
 
 **SQL access.** Postgres listens on `127.0.0.1:5432` (only this machine). Connect with any client:
 `psql postgresql://dr:<POSTGRES_PASSWORD>@localhost:5432/dr`, DBeaver, TablePlus, or pandas.
@@ -118,8 +118,9 @@ in a Cloud Storage bucket, secrets in Secret Manager, Google sign-in. Three scri
 
 ## 6. Relation to Lovable
 
-Lovable is no longer needed to run anything. The UI code stays in `retina-review` (you can still
-edit it in Lovable if you like); we build it ourselves and serve it from our container. Its data
+Lovable is no longer needed to run anything. The UI code now lives in `frontend/` of this repo
+(moved from `retina-review`, which Lovable was connected to); we build it ourselves and serve it
+from our container. Its data
 no longer goes to Lovable Cloud.
 The old Lovable Cloud tables are untouched; nothing is migrated out of them (they only held the
 sample cases and anything you graded there).

@@ -1,45 +1,32 @@
-<!-- LOVABLE:BEGIN -->
+# Frontend agent notes
 
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
+This folder is the web UI of the repo (React + TanStack Router + Vite, built with bun). It was
+created in Lovable and moved here from the `rmsandu/retina-review` repo with its history. Lovable
+is no longer connected: edit the code here directly. The root `AGENTS.md` (prompt log) applies.
 
-## What Lovable manages
+## Build and test
 
-Rules outside this block are the project's own. Change the pieces below in
-Lovable, not by hand. With the [Lovable MCP](https://mcp.lovable.dev)
-connected, `send_message` asks Lovable to do it; otherwise ask the user to
-use the editor.
-
-- **Database.** Do not add or edit `supabase/migrations/` or `drizzle/`.
-  Ask Lovable to change the schema.
-- **Generated files.** Do not edit a file whose header says it is automatically
-  generated.
-- **AI gateway.** Keep model calls on Lovable's gateway, and keep
-  `LOVABLE_API_KEY` out of browser code.
-- **Connectors.** Lovable provides native connectors. `list_connectors` shows
-  which are enabled; `add_connector` only returns the dashboard link. When a
-  connector is enabled, calls go through the connector gateway and need
-  `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
-  own key and store it in Secrets.
-- **Secrets.** Lovable manages them. Do not put secret values in the repo.
-
-<!-- LOVABLE:END -->
+- `bun install`, then `bunx vitest run`, `bunx tsc --noEmit -p .`
+- Dev server against a running backend: `VITE_API_URL=http://localhost:8080/api bunx vite dev --port 5173`
+- The deployed UI is the static build in `../web/`: run `bash deploy/build_web.sh` from the repo
+  root after a UI change and commit `frontend/` and `web/` together.
 
 ## Viewer architecture
 
-- Use a Radix modal with dynamic viewport height for full-screen fundus viewing, sharing image adjustments with the embedded viewer; this supports mobile browsers without requiring the native Fullscreen API.
+- Use a Radix modal with dynamic viewport height for full-screen fundus viewing, sharing image
+  adjustments with the embedded viewer; this supports mobile browsers without requiring the native
+  Fullscreen API.
 
 ## Data and access
 
-- Workbench data lives in Lovable Cloud tables (cases, grades, grade_modifications, ai_scores, ground_truth); browser-local storage is not used, so grades are shared and auditable.
-- AI-score blinding and ground-truth hiding are enforced by row-level security, not the UI: clinicians read an ai_scores row only after saving their own grade; ground_truth is admin-only.
-- Roles live in user_roles via has_role(); the first account to sign in becomes admin.
-- Fundus images sit in the private `fundus-images` bucket and are shown through 1-hour signed URLs.
-- Model scoring runs in an admin-only server function that calls the Cloud Run FastAPI `/predict` endpoint with MODEL_API_URL/MODEL_API_TOKEN secrets; scores are precomputed so clinicians never wait on the model.
-- Sign-in is Google only; the workbench sits under `_authenticated/` at /workbench, and / redirects there.
+- All data comes from the FastAPI backend in `../api/` through `src/lib/api-client.ts` and
+  `src/lib/workbench-data.ts` (cases, grades, grade_modifications, ai_scores, ground_truth in
+  SQL). Browser-local storage holds only the session token.
+- AI-score blinding and ground-truth hiding are enforced by the backend, not the UI: a clinician
+  receives an AI score only after saving their own grade; ground truth is admin-only.
+- AI scores may have no grade: photos the quality gate refused come in `aiUngradable` and are
+  shown as "no AI grade" with the reason (`hasAiGrade()` in `src/lib/dr-data.ts`).
+- Sign-in: Google (when the backend has `GOOGLE_CLIENT_ID`), email + password as fallback.
+- `src/integrations/supabase`, `src/integrations/lovable`, `supabase/` and `drizzle/` are
+  leftovers from the Lovable Cloud version. Some are still imported (`src/start.ts`,
+  `src/routes/__root.tsx`), so check imports before removing them.

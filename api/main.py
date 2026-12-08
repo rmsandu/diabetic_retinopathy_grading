@@ -155,7 +155,7 @@ def predict_storage(req: StorageRequest) -> dict:
 
 
 # ---------- web UI (optional) --------------------------------------------------------------------
-# If WEB_DIR holds the built frontend (retina-review, SPA build: _shell.html + assets/), serve it
+# If WEB_DIR holds the built frontend (frontend/, SPA build: _shell.html + assets/), serve it
 # from this same service, so the whole app is one URL. Registered last: API routes win.
 WEB_DIR = Path(os.environ.get("WEB_DIR", "web"))
 if (WEB_DIR / "_shell.html").is_file():
