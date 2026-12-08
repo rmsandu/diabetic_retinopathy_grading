@@ -9,6 +9,8 @@ export interface WorkbenchData {
   cases: FundusCase[];
   grades: Record<string, ClinicianGradeRecord>;
   aiScores: Record<string, AiScoreRecord>;
+  /** Photos the backend's quality gate refused: an AI score with no grade, and the reason. */
+  aiUngradable?: Record<string, AiScoreRecord>;
 }
 
 /** One call: cases (with signed image URLs), own grades + history, and the AI scores this user may see.

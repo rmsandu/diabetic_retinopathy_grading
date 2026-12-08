@@ -6,6 +6,7 @@ import {
   buildGradesCsv,
   computeAgreementSummary,
   getAiScoreIfUnblinded,
+  hasAiGrade,
   type ClinicianGradeRecord,
   type DRGrade,
   type FundusCase,
@@ -26,7 +27,7 @@ export function DashboardView({ cases, gradesByImage, onOpenCase }: DashboardVie
     const clin = gradesByImage[c.imageId];
     if (!clin || clin.imageQuality === "ungradable") continue;
     const ai = getAiScoreIfUnblinded(c.imageId, clin);
-    if (ai) {
+    if (hasAiGrade(ai)) {
       pairedRows.push({ c, clin, aiGrade: ai.grade, aiConf: ai.confidence });
     }
   }

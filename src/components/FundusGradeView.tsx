@@ -20,6 +20,7 @@ import {
   LESION_OPTIONS,
   formatAuditTimestamp,
   getAiScoreIfUnblinded,
+  hasAiGrade,
   isReferable,
   recordGradeModification,
   type ClinicianGradeRecord,
@@ -429,7 +430,7 @@ export function FundusGradeView({
                 <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
                   <ShieldCheck className="h-4 w-4 text-primary" /> AI Model Score Revealed
                 </span>
-                {existing.imageQuality !== "ungradable" && (
+                {existing.imageQuality !== "ungradable" && hasAiGrade(revealedAi) && (
                   <AgreementBadge clinicianGrade={existing.grade} aiGrade={revealedAi.grade} />
                 )}
               </div>
@@ -445,13 +446,35 @@ export function FundusGradeView({
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span className="font-medium text-foreground">AI grade:</span>
-                <GradeChip grade={revealedAi.grade} />
+                {hasAiGrade(revealedAi) ? (
+                  <GradeChip grade={revealedAi.grade} />
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-grade-2 px-2.5 py-0.5 text-xs font-semibold text-grade-foreground">
+                    <ImageOff className="h-3.5 w-3.5" /> Ungradable · no AI grade
+                  </span>
+                )}
               </div>
-              <p className="font-mono text-xs text-muted-foreground">
-                Confidence: {(revealedAi.confidence * 100).toFixed(1)}% · Model:{" "}
-                {revealedAi.modelVersion} · AI Referable:{" "}
-                {isReferable(revealedAi.grade) ? "Yes" : "No"}
-              </p>
+              {hasAiGrade(revealedAi) ? (
+                <p className="font-mono text-xs text-muted-foreground">
+                  Confidence: {(revealedAi.confidence * 100).toFixed(1)}% · Model:{" "}
+                  {revealedAi.modelVersion} · AI Referable:{" "}
+                  {isReferable(revealedAi.grade) ? "Yes" : "No"}
+                </p>
+              ) : (
+                <p className="font-mono text-xs text-muted-foreground">
+                  The quality gate refused this photo, so the model did not grade it · Model:{" "}
+                  {revealedAi.modelVersion}
+                </p>
+              )}
+              {revealedAi.qualityReason && (
+                <p
+                  role="note"
+                  className="flex items-start gap-1.5 rounded-md border border-grade-2/40 bg-grade-2/10 px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-grade-2" />
+                  <span>{revealedAi.qualityReason}</span>
+                </p>
+              )}
               <p className="text-[11px] text-muted-foreground">
                 Research comparison aid only — not a validated clinical diagnostic device.
               </p>

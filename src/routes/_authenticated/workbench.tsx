@@ -13,6 +13,7 @@ import {
   DR_SHORT_LABELS,
   formatAuditTimestamp,
   getAiScoreIfUnblinded,
+  hasAiGrade,
   setLoadedAiScores,
   type FundusCase,
   type ClinicianGradeRecord,
@@ -48,7 +49,7 @@ function WorkbenchPreview() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data, error: loadError } = useQuery({ queryKey: ["workbench"], queryFn: fetchWorkbench });
-  if (data) setLoadedAiScores(data.aiScores);
+  if (data) setLoadedAiScores(data.aiScores, data.aiUngradable);
   const ALL_CASES = data?.cases ?? EMPTY_CASES;
   const [saveError, setSaveError] = useState("");
   const [activeTab, setActiveTab] = useState<TabView>("cases");
@@ -121,17 +122,17 @@ function WorkbenchPreview() {
       // AI filters strictly apply only after clinician has graded the image
       if (
         aiGradeFilter !== "all" &&
-        (!clin || clin.imageQuality === "ungradable" || !ai || ai.grade !== aiGradeFilter)
+        (!clin || clin.imageQuality === "ungradable" || !hasAiGrade(ai) || ai.grade !== aiGradeFilter)
       )
         return false;
       if (
         agreementFilter === "agree" &&
-        (!clin || clin.imageQuality === "ungradable" || !ai || clin.grade !== ai.grade)
+        (!clin || clin.imageQuality === "ungradable" || !hasAiGrade(ai) || clin.grade !== ai.grade)
       )
         return false;
       if (
         agreementFilter === "disagree" &&
-        (!clin || clin.imageQuality === "ungradable" || !ai || clin.grade === ai.grade)
+        (!clin || clin.imageQuality === "ungradable" || !hasAiGrade(ai) || clin.grade === ai.grade)
       )
         return false;
       return true;
@@ -434,9 +435,9 @@ function WorkbenchPreview() {
                       const clin = gradesByImage[c.imageId];
                       const ai = getAiScoreIfUnblinded(c.imageId, clin);
                       const agreement =
-                        clin?.imageQuality === "ungradable"
+                        clin?.imageQuality === "ungradable" || (clin && ai && !hasAiGrade(ai))
                           ? "Not assessed"
-                          : clin && ai
+                          : clin && hasAiGrade(ai)
                             ? clin.grade === ai.grade
                               ? "Agree"
                               : "Disagree"
@@ -478,8 +479,15 @@ function WorkbenchPreview() {
                             )}
                           </td>
                           <td className="px-4 py-3">
-                            {clin && ai ? (
+                            {clin && hasAiGrade(ai) ? (
                               <GradeChip grade={ai.grade} />
+                            ) : clin && ai ? (
+                              <span
+                                className="text-xs font-medium text-grade-2"
+                                title={ai.qualityReason ?? undefined}
+                              >
+                                Ungradable · no AI grade
+                              </span>
                             ) : (
                               <span className="text-xs italic text-muted-foreground">Blinded</span>
                             )}
@@ -541,6 +549,7 @@ function WorkbenchPreview() {
             <AdminPanel
               grades={gradesByImage}
               aiScores={data.aiScores}
+              aiUngradable={data.aiUngradable}
               onChanged={() => void queryClient.invalidateQueries({ queryKey: ["workbench"] })}
             />
           )}

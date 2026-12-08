@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   computeAgreementSummary,
+  hasAiGrade,
   type AiScoreRecord,
   type ClinicianGradeRecord,
 } from "@/lib/dr-data";
@@ -16,13 +17,16 @@ import {
 interface AdminPanelProps {
   grades: Record<string, ClinicianGradeRecord>;
   aiScores: Record<string, AiScoreRecord>;
+  /** Images the quality gate refused (scored, but no AI grade). */
+  aiUngradable?: Record<string, AiScoreRecord> | undefined;
   onChanged: () => void;
 }
 
 const pct = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(1)}%`);
 const num = (v: number | null) => (v === null ? "—" : v.toFixed(3));
 
-export function AdminPanel({ grades, aiScores, onChanged }: AdminPanelProps) {
+export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: AdminPanelProps) {
+  const refused = Object.values(aiUngradable);
   const [split, setSplit] = useState("test");
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -95,7 +99,7 @@ export function AdminPanel({ grades, aiScores, onChanged }: AdminPanelProps) {
       const g = grades[t.imageId];
       if (g && g.imageQuality !== "ungradable") clin.push({ clinician: g.grade, ai: t.drGrade });
       const a = aiScores[t.imageId];
-      if (a) ai.push({ clinician: a.grade, ai: t.drGrade });
+      if (hasAiGrade(a)) ai.push({ clinician: a.grade, ai: t.drGrade });
     }
     return { clin: computeAgreementSummary(clin), ai: computeAgreementSummary(ai) };
   }, [truth, grades, aiScores]);
@@ -169,6 +173,21 @@ export function AdminPanel({ grades, aiScores, onChanged }: AdminPanelProps) {
           </div>
         ))}
       </div>
+      {refused.length > 0 && (
+        <div className="rounded-lg border border-grade-2/40 p-3 text-xs" aria-label="Refused by the quality gate">
+          <p className="font-semibold text-foreground">
+            Refused by the quality gate: {refused.length} image{refused.length === 1 ? "" : "s"} (no AI grade)
+          </p>
+          <ul className="mt-1 space-y-0.5 text-muted-foreground">
+            {refused.map((r) => (
+              <li key={r.imageId}>
+                <span className="font-mono text-foreground">{r.imageId}</span>
+                {r.qualityReason ? ` · ${r.qualityReason}` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

@@ -35,11 +35,28 @@ export interface ClinicianGradeRecord {
   modifications: GradeModification[];
 }
 
+/** The model's score for one image. `grade` and `confidence` are null when the backend's quality
+ *  gate refused the photo (black or extremely noisy frame): the model was not run on it. */
 export interface AiScoreRecord {
   imageId: string;
-  grade: DRGrade;
-  confidence: number;
+  grade: DRGrade | null;
+  confidence: number | null;
   modelVersion: string;
+  /** "graded", or "ungradable" when the quality gate refused the photo. */
+  status?: string;
+  /** "ok", "poor" (graded, with a warning) or "unusable" (refused, no grade). */
+  qualityTier?: string | null;
+  /** Why the photo was refused, or what lowers its quality; null for a clean photo. */
+  qualityReason?: string | null;
+  pReferable?: number | null;
+  uncertain?: boolean | null;
+}
+
+/** An AI score that carries a DR grade (the quality gate let the photo through). */
+export type GradedAiScore = AiScoreRecord & { grade: DRGrade; confidence: number };
+
+export function hasAiGrade(score: AiScoreRecord | null | undefined): score is GradedAiScore {
+  return score != null && score.grade !== null && score.confidence !== null;
 }
 
 export const DR_GRADES: readonly DRGrade[] = [0, 1, 2, 3, 4];
@@ -91,8 +108,13 @@ let BLINDED_AI_SCORES: Record<string, AiScoreRecord> = {
   "1003_right": { imageId: "1003_right", grade: 4, confidence: 0.93, modelVersion: "custom-dr-v1" },
 };
 
-export function setLoadedAiScores(scores: Record<string, AiScoreRecord>): void {
-  BLINDED_AI_SCORES = { ...scores };
+/** Loads the scores the backend released. `ungradable` holds the photos the quality gate refused
+ *  (sent apart by the backend, with no grade); they are kept so the UI can say why there is no AI grade. */
+export function setLoadedAiScores(
+  scores: Record<string, AiScoreRecord>,
+  ungradable: Record<string, AiScoreRecord> = {},
+): void {
+  BLINDED_AI_SCORES = { ...ungradable, ...scores };
 }
 
 export function isReferable(grade: DRGrade): boolean {
@@ -353,8 +375,8 @@ export function buildGradesCsv(
         g.imageQuality === "ungradable" ? "" : g.referable,
         g.imageQuality,
         g.lesions.join("; "),
-        ai ? ai.grade : "",
-        ai ? ai.confidence.toFixed(3) : "",
+        hasAiGrade(ai) ? ai.grade : ai ? "ungradable" : "",
+        hasAiGrade(ai) ? ai.confidence.toFixed(3) : "",
         g.comment,
         g.modifications.length,
         g.gradedAt,
