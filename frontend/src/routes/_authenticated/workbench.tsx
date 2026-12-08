@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AdminPanel } from "@/components/AdminPanel";
+import { ScoreCard } from "@/components/ScoreCard";
 import { signOut } from "@/lib/api-client";
 import { fetchWorkbench, saveGradeRecord, saveProfile } from "@/lib/workbench-data";
 import { useEffect, useMemo, useState } from "react";
@@ -543,6 +544,10 @@ function WorkbenchPreview() {
               gradesByImage={gradesByImage}
               onOpenCase={openCase}
             />
+          )}
+
+          {activeTab === "dashboard" && (
+            <ScoreCard onChanged={() => void queryClient.invalidateQueries({ queryKey: ["workbench"] })} />
           )}
 
           {activeTab === "dashboard" && data?.isAdmin && (

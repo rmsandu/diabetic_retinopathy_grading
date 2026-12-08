@@ -425,3 +425,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** Chose deletion over keeping /predict behind an API key: it was a leftover of the Supabase design. A 1.5 MB, 98-megapixel upload raised peak memory from 0.8 to 1.9 GB on CPU (Cloud Run has 2 GiB), and its async handler ran the model on the event loop, blocking the workbench during each prediction.
 - **Discarded:** Option B (API key in Secret Manager) and D (model in a worker thread): not needed without the route. Option C (lower the 50-megapixel image limit for admin uploads) deferred to a separate change; only admins can upload.
 - **Notes:** pytest 146 passed (incl. real model on the 4090).
+
+### Entry 047 — 2026-12-08T13:34:35+01:00
+- **Phase:** Phase 2 - Serving (scoring for all users)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `everyone who is logged in should be able to score a photo they don't need to be an admin (clarified: 'Score only' — any signed-in user runs the AI on photos already in the system; upload stays admin-only; blinding kept)`
+- **Adopted:** POST /api/admin/score renamed to POST /api/score and opened to any signed-in user (401 without sign-in). It returns only counts and failed image ids, never a grade, so blinding is unchanged: /workbench still reveals an AI score only after the user's own grade. A per-instance lock runs one batch at a time (bounded CPU and memory when several users click). UI: new ScoreCard ('Score new photos') on the dashboard for every user; the admin panel keeps image upload and labels only. Tests: backend (clinician can score, unauthenticated 401, old route gone, counts only) and 4 vitest tests for ScoreCard. web/ rebuilt; guides updated.
+- **Modified:** Asked first which meaning of 'score a photo' was wanted (upload+score, score only, or a private quick check); the user chose score only and keeping blinding.
+- **Discarded:** Letting clinicians upload photos (would add cases to the shared study list); a private 'photo in, grade out' check (that was the /predict route removed in Entry 046).
+- **Notes:** pytest data API 22 passed on SQLite and PostgreSQL 16; vitest 24 passed; tsc clean.

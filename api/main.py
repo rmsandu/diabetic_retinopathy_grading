@@ -3,7 +3,7 @@
 Endpoints
     GET  /health            model version, device
     /api/...                workbench data API (api/data.py); the model runs in this process
-                            (POST /api/admin/score and the import job), there is no public model route
+                            (POST /api/score and the import job), there is no public model route
     /                       the built web UI from web/, if present
 
 Environment

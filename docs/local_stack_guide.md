@@ -22,7 +22,7 @@ any SQL client works), the API and the model run in **one FastAPI service**, and
               ├── /ground-truth    IDRiD labels (admin only)
               ├── /images/{id}     signed, expiring image links
               ├── /admin/images    upload images (admin)
-              └── /admin/score     run the model on unscored images (admin)
+              └── /score           run the model on unscored images (any signed-in user)
               │
               ├──► PostgreSQL: users, cases, grades, grade_modifications, ai_scores, ground_truth
               └──► image folder (IMAGE_DIR): idrid/IDRID-I-0001.jpg ...
@@ -30,7 +30,7 @@ any SQL client works), the API and the model run in **one FastAPI service**, and
 
 What Supabase's row-level security did is now enforced in the API and covered by tests
 (`tests/test_data_api.py`): a clinician sees an AI score only after saving their own grade,
-ground truth and scoring are admin-only, and every grade save adds a row to
+ground truth and uploads are admin-only, and every grade save adds a row to
 `grade_modifications` (audit trail).
 
 ## 1. On the Mac with Docker (recommended fallback)

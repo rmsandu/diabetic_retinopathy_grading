@@ -85,13 +85,16 @@ def test_blinding_history_and_admin_rules(env):
     doc_h, _ = signup(c, "doc@example.org")
     seed_cases(c, admin_h)
 
-    # clinicians cannot use admin routes
-    assert c.post("/api/admin/score", headers=doc_h, json={"batchSize": 5}).status_code == 403
+    # clinicians cannot use admin routes, but any signed-in user may run the scoring
     assert c.get("/api/ground-truth", headers=doc_h).status_code == 403
+    assert c.post("/api/score", json={"batchSize": 5}).status_code == 401
+    assert c.post("/api/admin/score", headers=admin_h, json={"batchSize": 5}).status_code in (404, 405)
 
-    r = c.post("/api/admin/score", headers=admin_h, json={"batchSize": 2})
-    assert r.json() == {"scored": 2, "remaining": 1, "failed": []}
-    assert c.post("/api/admin/score", headers=admin_h, json={"batchSize": 5}).json()["remaining"] == 0
+    r = c.post("/api/score", headers=doc_h, json={"batchSize": 2})
+    assert r.json() == {"scored": 2, "remaining": 1, "failed": []}  # counts only, no grades
+    assert c.post("/api/score", headers=admin_h, json={"batchSize": 5}).json()["remaining"] == 0
+    assert c.post("/api/score", headers=doc_h, json={"batchSize": 5}).json() == {
+        "scored": 0, "remaining": 0, "failed": []}
 
     wb = c.get("/api/workbench", headers=doc_h).json()
     assert len(wb["cases"]) == 3 and wb["isAdmin"] is False
@@ -296,7 +299,7 @@ def seed_normal_and_black(client, admin_h) -> None:
     files = [("files", ("IDRiD_000.jpg", jpeg_bytes(fundus_like(0)), "image/jpeg")),
              ("files", ("BLACK_001.jpg", black_jpeg(), "image/jpeg"))]
     assert client.post("/api/admin/images", headers=admin_h, files=files).json()["saved"] == 2
-    assert client.post("/api/admin/score", headers=admin_h, json={"batchSize": 5}).json()["failed"] == []
+    assert client.post("/api/score", headers=admin_h, json={"batchSize": 5}).json()["failed"] == []
 
 
 def test_upload_split_cannot_be_a_path(env):

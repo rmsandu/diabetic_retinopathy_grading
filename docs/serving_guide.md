@@ -141,7 +141,8 @@ the values you exported, so export the same `ALLOWED_EMAILS` etc. again. The dat
 secrets are kept.
 
 The model is not reachable from outside: it runs only inside the service, in the import job
-(step 5) and when an admin clicks *Score* (`POST /api/admin/score`). There is no public
+(step 5) and when a signed-in user clicks *Score new photos* (`POST /api/score`; it fills in
+missing AI scores and reveals nothing, so blinding holds). There is no public
 "photo in, grade out" route.
 
 ## Step 5. Load IDRiD into the cloud (~10–20 min)
@@ -167,8 +168,9 @@ It can take a few minutes to take effect.
 1. Open the URL → *Sign in with Google* with your `ADMIN_EMAILS` account. You are admin.
 2. The case list shows 510 IDRiD cases (patient ID and age are **synthetic**, flagged in the data),
    plus the 4 quality-gate examples `QC-BLACK-01/02` and `QC-NOISE-01/02`.
-3. Grade one case: the AI grade appears only after you save. Check the admin views
-   (ground truth, scoring).
+3. Grade one case: the AI grade appears only after you save. Check the admin panel (ground
+   truth, agreement). *Score new photos* on the dashboard should say all photos already have an
+   AI score (the import job scored them); every signed-in user sees that button.
 4. Ask one doctor to sign in from their phone or laptop; they become a clinician automatically.
    Anyone not on `ALLOWED_EMAILS` gets "not on the list of demo users".
 
