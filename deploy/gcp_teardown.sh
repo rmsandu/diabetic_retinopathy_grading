@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Delete everything gcp_deploy.sh created (after the demo, to stop all charges). Asks before each step.
 set -euo pipefail
-PROJECT_ID=${PROJECT_ID:?set PROJECT_ID}
+. "$(dirname "$0")/settings.sh"
+PROJECT_ID=${PROJECT_ID:?set PROJECT_ID in deploy/deploy.env (or gcloud config set project)}
 REGION=${REGION:-europe-west6}
 BUCKET=${BUCKET:-${PROJECT_ID}-dr-images}
 gcloud config set project "$PROJECT_ID" >/dev/null
