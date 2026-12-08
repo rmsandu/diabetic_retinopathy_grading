@@ -14,8 +14,8 @@ RUN   browser --HTTPS--> Cloud Run "dr-workbench" (web UI + FastAPI + model, own
                            '--> Google sign-in                ID token verified by the API
 ```
 
-What the 4090 does **not** need: Docker (Cloud Build builds the image in Google Cloud), bun or the
-`retina-review` repo (the built web UI is committed in `web/`), a GPU for the cloud part
+What the 4090 does **not** need: Docker (Cloud Build builds the image in Google Cloud), bun
+(the built web UI is committed in `web/`; its source is in `frontend/`), a GPU for the cloud part
 (the cloud runs on CPU; the GPU is only used for the optional local check in step 3).
 
 Status (7 Dec): tested with random weights, synthetic images and a mocked Google token. Not yet
@@ -221,9 +221,13 @@ Before the model runs, every photo passes a lenient quality gate (`src/quality_g
 - **Demo examples:** 4 cases with `dataset = 'quality-example'` and no ground truth: 2 real black
   EyePACS frames and 2 IDRiD PDR photos buried in noise (`src/quality_examples.py`). The import adds
   them; `--no-examples` leaves them out.
-- **In the UI:** `/api/workbench` returns refused photos under `aiUngradable`, not `aiScores`,
-  because the built UI expects a grade in every AI score. So for these cases the UI shows no AI
-  grade. Showing "AI: ungradable, retake the photo" needs a change in `retina-review`.
+- **In the UI:** `/api/workbench` returns refused photos under `aiUngradable`, not `aiScores`
+  (a UI built before the gate expects a grade in every AI score). Blinding applies to both. After
+  the clinician saves a grade, the viewer shows "AI grade: Ungradable · no AI grade" and the gate's
+  reason. The case list shows "Ungradable · no AI grade" and agreement "Not assessed". Refused
+  photos are left out of the agreement metrics, and the CSV export writes `ai_grade = ungradable`.
+  A photo graded with a warning shows the warning text under its AI grade. The admin panel lists
+  the refused photos with their reasons.
 - **Older databases** get the nullable grade and the `quality_reason` column on the next start
   (`api/db.py upgrade_ai_scores`). On a SQLite file the `ai_scores` table is recreated, so re-run
   the scoring.
@@ -233,15 +237,16 @@ Before the model runs, every photo passes a lenient quality gate (`src/quality_g
 ## Updating after a code change
 
 Backend change: `git pull` on the 4090, then re-run step 4 (new revision, same data).
-UI change in `retina-review`: rebuild the committed UI with `bash deploy/build_web.sh ../retina-review`
-(needs bun and the retina-review branch `claude/own-sql-backend`), commit `web/`, re-run step 4.
+UI change (source in `frontend/`): rebuild the committed UI with `bash deploy/build_web.sh` (needs
+bun), commit `frontend/` and `web/` together, re-run step 4.
 
 ## Where the pieces are
 
 - `deploy/gcp_deploy.sh`, `deploy/gcp_import.sh`, `deploy/gcp_teardown.sh`, `deploy/build_web.sh`
 - `api/` (FastAPI: data routes under `/api`, Google sign-in, serves `web/`), `src/inference.py` (model)
 - `scripts/import_idrid_to_db.py` (validated IDRiD import + scoring)
-- `web/` built UI from `rmsandu/retina-review` branch `claude/own-sql-backend` (see `web/BUILD_INFO`)
+- `frontend/` UI source (React + Vite; moved here from the `rmsandu/retina-review` repo with its
+  history), `web/` its committed build (see `web/BUILD_INFO`)
 - Local / hospital setup: `docs/local_stack_guide.md`
 
 The earlier Supabase/Lovable Cloud path (`scripts/upload_idrid_to_supabase.py`,

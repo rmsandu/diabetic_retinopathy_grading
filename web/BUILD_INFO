@@ -1,2 +1,2 @@
-Built by deploy/build_web.sh from rmsandu/retina-review branch claude/own-sql-backend @ b2c52da (7 Dec 2026).
-Rebuild after UI changes: bash deploy/build_web.sh ../retina-review
+Built from frontend/ with vite build --config vite.static.config.ts, after the cleanup that removed unused Lovable files.
+Rebuild after UI changes: bash deploy/build_web.sh

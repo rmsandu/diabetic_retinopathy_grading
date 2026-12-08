@@ -261,8 +261,9 @@ def workbench(request: Request, user: CurrentUser, db: DB) -> dict:
             for g in grades
         },
         # Blinding: an AI score is only revealed after the clinician saved their own grade.
-        # Photos the quality gate refused have no AI grade. They are listed apart, because the
-        # current UI expects a grade in every aiScores entry.
+        # Photos the quality gate refused have no AI grade. They are listed apart, so a UI built
+        # before the gate (grade expected in every aiScores entry) keeps working; the current UI
+        # merges both and shows "no AI grade" with the reason.
         "aiScores": {s.image_id: score_json(s) for s in visible if s.grade is not None},
         "aiUngradable": {s.image_id: score_json(s) for s in visible if s.grade is None},
     }
