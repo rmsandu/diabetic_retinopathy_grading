@@ -1,0 +1,217 @@
+{
+  "eam_dir": "data/eam",
+  "counts": {
+    "all": {
+      "train": [
+        55162,
+        18470,
+        24198,
+        7936,
+        9475
+      ],
+      "val": [
+        6895,
+        1840,
+        3024,
+        1000,
+        1468
+      ],
+      "test": [
+        6896,
+        1862,
+        2999,
+        978,
+        1466
+      ]
+    },
+    "original": {
+      "train": [
+        55162,
+        3700,
+        12100,
+        995,
+        1905
+      ],
+      "val": [
+        6895,
+        462,
+        1510,
+        125,
+        245
+      ],
+      "test": [
+        6896,
+        465,
+        1513,
+        127,
+        251
+      ]
+    },
+    "unparsed": {
+      "train": 0,
+      "val": 0,
+      "test": 0
+    },
+    "unparsed_examples": [],
+    "total": 143669
+  },
+  "checks": [
+    {
+      "name": "total files (paper: 143,669)",
+      "expected": 143669,
+      "observed": 143669,
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "train share of all files (paper: 80%)",
+      "expected": "80.0% +/- 1 pp",
+      "observed": "80.2%",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "val share of all files (paper: 10%)",
+      "expected": "10.0% +/- 1 pp",
+      "observed": "9.9%",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "test share of all files (paper: 10%)",
+      "expected": "10.0% +/- 1 pp",
+      "observed": "9.9%",
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "train per-grade counts, all files (EAM v2)",
+      "expected": [
+        55162,
+        18470,
+        24198,
+        7936,
+        9475
+      ],
+      "observed": [
+        55162,
+        18470,
+        24198,
+        7936,
+        9475
+      ],
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "val per-grade counts, all files (EAM v2)",
+      "expected": [
+        6895,
+        1840,
+        3024,
+        1000,
+        1468
+      ],
+      "observed": [
+        6895,
+        1840,
+        3024,
+        1000,
+        1468
+      ],
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "test per-grade counts, all files (EAM v2)",
+      "expected": [
+        6896,
+        1862,
+        2999,
+        978,
+        1466
+      ],
+      "observed": [
+        6896,
+        1862,
+        2999,
+        978,
+        1466
+      ],
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "train per-grade counts, original files (EAM v2)",
+      "expected": [
+        55162,
+        3700,
+        12100,
+        995,
+        1905
+      ],
+      "observed": [
+        55162,
+        3700,
+        12100,
+        995,
+        1905
+      ],
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "val per-grade counts, original files (EAM v2)",
+      "expected": [
+        6895,
+        462,
+        1510,
+        125,
+        245
+      ],
+      "observed": [
+        6895,
+        462,
+        1510,
+        125,
+        245
+      ],
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "test per-grade counts, original files (EAM v2)",
+      "expected": [
+        6896,
+        465,
+        1513,
+        127,
+        251
+      ],
+      "observed": [
+        6896,
+        465,
+        1513,
+        127,
+        251
+      ],
+      "ok": true,
+      "note": ""
+    },
+    {
+      "name": "paper's '8.22%' = PDR (grade 4) share of provided train folder",
+      "expected": "8.22%",
+      "observed": "8.22%",
+      "ok": true,
+      "note": "the paper labels it Severe NPDR; it is PDR. Severe NPDR share here: 6.89%"
+    },
+    {
+      "name": "every file name fits the EAM -600[-AUG] scheme",
+      "expected": 0,
+      "observed": 0,
+      "ok": true,
+      "note": ""
+    }
+  ],
+  "all_passed": true
+}

@@ -1,0 +1,18 @@
+# Runtime deps for the API container (CPU). torch/torchvision come from the CPU wheel index,
+# see Dockerfile. Pins follow pyproject.toml lower bounds; uv.lock remains the training source of truth.
+transformers>=4.44.0
+safetensors>=0.4.3
+pillow>=10.3.0
+numpy>=1.26.0
+scipy>=1.13.0
+pandas>=2.2.0
+opencv-python-headless>=4.10.0
+requests>=2.32.0
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+# Workbench data API (own SQL database)
+sqlalchemy>=2.0
+psycopg[binary]>=3.1
+pyjwt>=2.8
+google-auth>=2.30

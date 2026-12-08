@@ -1,0 +1,15 @@
+# Keep the build context small: only what the API image needs.
+*
+!Dockerfile
+!requirements-serve.txt
+!src/
+!api/
+!web/
+!scripts/
+!data/splits/idrid/
+!data/splits/quality_examples/
+!models/clean_v1_A_ce_512/config.json
+!models/clean_v1_A_ce_512/preprocessor_config.json
+!models/clean_v1_A_ce_512/calibration.json
+!models/clean_v1_A_ce_512/model.safetensors
+**/__pycache__

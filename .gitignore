@@ -7,7 +7,8 @@ __pycache__/
 .ruff_cache/
 
 # Data, models & database artifacts
-data/
+data/*
+!data/splits/
 models/
 checkpoints/
 artifacts/
@@ -17,8 +18,15 @@ artifacts/
 *.safetensors
 *.pth
 *.pt
+*.jpg
 
 # OS, secrets & credentials
 .DS_Store
 .env
 kaggle.json
+
+# Experiment tracking (offline runs / local cache)
+wandb/
+
+# Per-image quality measures (4.9 MB, rebuilt in ~1 min by scripts/image_quality_scan.py)
+reports/data_overview/image_quality.csv.gz

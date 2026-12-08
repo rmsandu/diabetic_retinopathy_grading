@@ -1,0 +1,130 @@
+{
+  "userId": "user-clinician",
+  "isAdmin": false,
+  "fullName": "Dr A",
+  "doctorId": "D-7",
+  "cases": [
+    {
+      "imageId": "BLACK_001",
+      "patientId": "\u2014",
+      "eye": "unknown",
+      "age": null,
+      "imageUrl": "/api/images/BLACK_001?exp=0&sig=fixture",
+      "patientIdSynthetic": false,
+      "ageSynthetic": false,
+      "split": "test"
+    },
+    {
+      "imageId": "IDRiD_000",
+      "patientId": "\u2014",
+      "eye": "unknown",
+      "age": null,
+      "imageUrl": "/api/images/IDRiD_000?exp=0&sig=fixture",
+      "patientIdSynthetic": false,
+      "ageSynthetic": false,
+      "split": "test"
+    }
+  ],
+  "grades": {
+    "IDRiD_000": {
+      "imageId": "IDRiD_000",
+      "doctorId": "D-7",
+      "clinicianName": "Dr A",
+      "grade": 3,
+      "lesions": [
+        "Haemorrhages"
+      ],
+      "imageQuality": "good",
+      "referable": true,
+      "comment": "second look",
+      "gradedAt": "2026-12-08T10:00:00+00:00",
+      "modifications": [
+        {
+          "timestamp": "2026-12-08T10:00:00+00:00",
+          "doctorId": "D-7",
+          "clinicianName": "Dr A",
+          "grade": 2,
+          "lesions": [
+            "Haemorrhages"
+          ],
+          "imageQuality": "good",
+          "referable": true,
+          "comment": "first look"
+        },
+        {
+          "timestamp": "2026-12-08T10:00:00+00:00",
+          "doctorId": "D-7",
+          "clinicianName": "Dr A",
+          "grade": 3,
+          "lesions": [
+            "Haemorrhages"
+          ],
+          "imageQuality": "good",
+          "referable": true,
+          "comment": "second look"
+        }
+      ]
+    },
+    "BLACK_001": {
+      "imageId": "BLACK_001",
+      "doctorId": "D-7",
+      "clinicianName": "Dr A",
+      "grade": 0,
+      "lesions": [
+        "Haemorrhages"
+      ],
+      "imageQuality": "ungradable",
+      "referable": false,
+      "comment": "first look",
+      "gradedAt": "2026-12-08T10:00:00+00:00",
+      "modifications": [
+        {
+          "timestamp": "2026-12-08T10:00:00+00:00",
+          "doctorId": "D-7",
+          "clinicianName": "Dr A",
+          "grade": 0,
+          "lesions": [
+            "Haemorrhages"
+          ],
+          "imageQuality": "ungradable",
+          "referable": false,
+          "comment": "first look"
+        }
+      ]
+    }
+  },
+  "aiScores": {
+    "IDRiD_000": {
+      "imageId": "IDRiD_000",
+      "grade": 1,
+      "confidence": 0.2272,
+      "modelVersion": "clean_v1_A_ce_512@fixture",
+      "status": "graded",
+      "pReferable": 0.5797,
+      "uncertain": true,
+      "probabilities": {
+        "No DR": 0.1931,
+        "Mild NPDR": 0.2272,
+        "Moderate NPDR": 0.2092,
+        "Severe NPDR": 0.1552,
+        "Proliferative DR": 0.2153
+      },
+      "qualityTier": "ok",
+      "qualityReason": null
+    }
+  },
+  "aiUngradable": {
+    "BLACK_001": {
+      "imageId": "BLACK_001",
+      "grade": null,
+      "confidence": null,
+      "modelVersion": "clean_v1_A_ce_512@fixture",
+      "status": "ungradable",
+      "pReferable": null,
+      "uncertain": null,
+      "probabilities": null,
+      "qualityTier": "unusable",
+      "qualityReason": "Image quality insufficient: the image is black, no retina is visible. The model is not reliable on such images, so no grade is given. Retake the photo or grade it manually."
+    }
+  }
+}
