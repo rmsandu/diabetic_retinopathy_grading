@@ -326,6 +326,27 @@ def test_duplicate_row_blocks_upload_and_is_never_deleted(uploader, tmp_path, ca
     assert "MANUAL-1" in fake.db["fundus_images"]
 
 
+def make_fake_eam_black(eam_dir: Path) -> None:
+    """The two EAM files named in the quality-example manifest, as black frames."""
+    for k, rel in enumerate(("val/0/35762_left-600.jpg", "train/0/3517_left-600.jpg")):
+        (eam_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        (eam_dir / rel).write_bytes(jpeg_bytes(Image.new("RGB", (600 + k, 600), (2, 2, 2))))
+
+
+def test_quality_examples_are_refused_by_the_gate(tmp_path):
+    from src import quality_examples, quality_gate
+
+    make_fake_idrid(tmp_path / "idrid")
+    write_fake_metadata(tmp_path / "meta.csv")
+    make_fake_eam_black(tmp_path / "eam")
+    rows = quality_examples.example_rows(tmp_path / "eam", tmp_path / "idrid", tmp_path / "meta.csv")
+    flags = {r["image_id"]: quality_gate.assess(r["data"])["flags"] for r in rows}
+    assert flags == {"QC-BLACK-01": ["black"], "QC-BLACK-02": ["black"],
+                     "QC-NOISE-01": ["noisy"], "QC-NOISE-02": ["noisy"]}
+    again = quality_examples.example_rows(tmp_path / "eam", tmp_path / "idrid", tmp_path / "meta.csv")
+    assert [r["source_sha256"] for r in rows] == [r["source_sha256"] for r in again]  # deterministic
+
+
 # ---------- predictor -----------------------------------------------------------------------
 def test_predictor_outputs(tiny_model_dir):
     from src.inference import Predictor
@@ -347,7 +368,48 @@ def test_black_image_is_ungradable(tiny_model_dir):
 
     out = Predictor.load(tiny_model_dir, device="cpu").predict(Image.new("RGB", (300, 300)))
     assert out["status"] == "ungradable" and out["pred_grade"] is None
-    assert "black" in out["quality"]["flags"]
+    assert out["probabilities"] is None and out["p_referable"] is None and out["referable"] is None
+    assert "black" in out["quality"]["flags"] and "no grade is given" in out["uncertainty_reason"]
+
+
+def noisy_fundus(seed: int = 0, sigma: float = 150) -> Image.Image:
+    """A fundus buried in Gaussian noise, after a JPEG round trip (what the API receives)."""
+    a = np.asarray(fundus_like(seed, (1024, 680)), np.float32)
+    a = a + np.random.default_rng(seed).normal(0, sigma, a.shape)
+    buf = io.BytesIO()
+    Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).save(buf, "JPEG", quality=92)
+    return Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+
+
+def test_gate_runs_before_the_model(tiny_model_dir, monkeypatch):
+    from src.inference import Predictor
+
+    p = Predictor.load(tiny_model_dir, device="cpu")
+    seen = []
+    real_logits = p.logits
+
+    def spy(images):
+        seen.append(len(images))
+        return real_logits(images)
+
+    monkeypatch.setattr(p, "logits", spy)
+    batch = [fundus_like(1), Image.new("RGB", (300, 300)), noisy_fundus(2), fundus_like(3)]
+    out = p.predict_batch(batch)
+    assert seen == [2]  # only the two gradable photos reached the model
+    assert [o["status"] for o in out] == ["graded", "ungradable", "ungradable", "graded"]
+    assert out[1]["quality"]["flags"] == ["black"] and out[2]["quality"]["flags"] == ["noisy"]
+    assert out[0]["probabilities"] and out[3]["probabilities"] and out[2]["probabilities"] is None
+
+    seen.clear()
+    assert [o["status"] for o in p.predict_batch([noisy_fundus(4)])] == ["ungradable"]
+    assert seen == []  # nothing gradable: the model is not called at all
+
+
+def test_gate_off_runs_the_model_on_everything(tiny_model_dir):
+    from src.inference import Predictor
+
+    out = Predictor.load(tiny_model_dir, device="cpu", quality_gate=False).predict(Image.new("RGB", (64, 64)))
+    assert out["status"] == "graded" and out["quality"] is None and out["probabilities"]
 
 
 # ---------- API -------------------------------------------------------------------------------
@@ -371,6 +433,15 @@ def test_health_and_predict_upload(api_client):
     body = r.json()
     assert body["filename"] == "eye.jpg" and "disclaimer" in body
     assert body["pred_grade"] in range(5) and body["grade_description"]
+
+
+def test_predict_upload_of_a_black_frame_is_ungradable(api_client):
+    c, _ = api_client
+    r = c.post("/predict", files={"file": ("black.jpg", jpeg_bytes(Image.new("RGB", (400, 300))), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "ungradable" and body["pred_grade"] is None and body["probabilities"] is None
+    assert body["grade_description"] is None and body["quality"]["tier"] == "unusable"
 
 
 def test_predict_rejects_non_images(api_client):

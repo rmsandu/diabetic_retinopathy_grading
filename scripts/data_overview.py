@@ -5,12 +5,15 @@ Inputs: the EAM folders, the frozen clean-split files in `data/splits/`, the IDR
 Outputs (all in `reports/data_overview/`): numbered PNG figures, `summary.json`,
 `flagged_images.csv` (every image flagged as unusable or poor quality, with the best model's grade).
 
-Quality flags (heuristic, thresholds set by inspecting contact sheets of the sorted measures):
+Quality flags: the rules of the app's quality gate, src/quality_gate.py (one definition for the app
+and this report). Heuristic thresholds, set by inspecting contact sheets of the sorted measures:
   unusable  black          mean fundus brightness < 18 or green-channel std < 1.5 (no retina visible)
-  unusable  washed_out     >= 60% of the fundus disc saturated (gray >= 245)
+  unusable  noisy          pixel-noise estimate >= 8 at 512 px (photo buried in noise)
+  poor      washed_out     >= 60% of the fundus disc saturated (gray >= 245)
   poor      very_dark      mean fundus brightness 18-22 (retina barely visible)
   poor      overexposed    25-60% of the disc saturated (part of the retina hidden by flare)
   poor      blurry         Laplacian variance of the green channel < 16 (out of focus / haze)
+unusable = refused by the app (no grade); poor = graded with a warning.
 
 Usage:
   .venv/bin/python scripts/data_overview.py [--model-dir models/clean_v1_A_ce_512] [--no-model]
@@ -26,17 +29,18 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.patches  # noqa: E402
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-import pandas as pd  # noqa: E402
-from matplotlib.colors import LinearSegmentedColormap  # noqa: E402
-from PIL import Image  # noqa: E402
+import matplotlib.patches
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+from matplotlib.colors import LinearSegmentedColormap
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from src.clean_split import crop_to_fundus, scan_eam  # noqa: E402
-from src.constants import ICDR_LABELS  # noqa: E402
+from src import quality_gate as qg
+from src.clean_split import crop_to_fundus, scan_eam
+from src.quality_gate import RULES, flag_frame
 
 EAM_ROOT = ROOT / "data/eam/augmented_resized_V2"
 IDRID_ROOT = ROOT / "data/idrid/B. Disease Grading"
@@ -53,13 +57,8 @@ SEQ = LinearSegmentedColormap.from_list(
 )
 SHORT = {0: "0 No DR", 1: "1 Mild", 2: "2 Moderate", 3: "3 Severe", 4: "4 PDR"}
 
-FLAGS = [  # (name, tier, description)
-    ("black", "unusable", "Black / near-black frame"),
-    ("washed_out", "unusable", "Washed out (>=60% saturated)"),
-    ("very_dark", "poor", "Very dark (retina barely visible)"),
-    ("overexposed", "poor", "Partly over-exposed (25-60%)"),
-    ("blurry", "poor", "Blurry / hazy"),
-]
+FLAGS = [(r.name, r.tier, r.description) for r in RULES]  # (name, tier, description)
+NF = len(FLAGS)
 
 
 def style() -> None:
@@ -129,23 +128,6 @@ def load_idrid() -> pd.DataFrame:
     df = pd.concat(parts, ignore_index=True)
     df[["grade", "dme"]] = df[["grade", "dme"]].astype(int)
     return df
-
-
-def add_flags(q: pd.DataFrame) -> pd.DataFrame:
-    q = q.copy()
-    rules = {
-        "black": (q.mean_lum < 18) | (q.green_std < 1.5),
-        "washed_out": q.sat_frac >= 0.6,
-        "very_dark": (q.mean_lum >= 18) & (q.mean_lum < 22),
-        "overexposed": (q.sat_frac >= 0.25) & (q.sat_frac < 0.6),
-        "blurry": q.sharpness < 16,
-    }
-    q["flag"] = ""
-    for name, _, _ in reversed(FLAGS):  # first rule in FLAGS wins
-        q.loc[rules[name], "flag"] = name
-    tier = {n: t for n, t, _ in FLAGS}
-    q["tier"] = q.flag.map(tier).fillna("ok")
-    return q
 
 
 # ------------------------------------------------------------------------------------------------
@@ -399,17 +381,19 @@ def fig_idrid(idrid: pd.DataFrame) -> str:
 def fig_quality_hist(q: pd.DataFrame) -> str:
     e = q[q.dataset == "EAM"]
     i = q[q.dataset == "IDRiD"]
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.4), gridspec_kw={"wspace": 0.25})
+    fig, axes = plt.subplots(1, 4, figsize=(20, 4.4), gridspec_kw={"wspace": 0.25})
     title(fig, "Image-quality measures: EAM (88,710 clean images) vs IDRiD (516)",
           "Share of images per bin (each dataset sums to 100%). Dashed lines: thresholds for the "
           "'unusable' (red) and 'poor' (orange) flags. IDRiD has no image beyond any threshold.")
     specs = [
         ("mean_lum", "Mean brightness of the fundus disc (0-255)", np.linspace(0, 255, 52), False,
-         [(18, C_UNUSABLE), (22, C_POOR)]),
+         [(qg.BLACK_MEAN_LUM, C_UNUSABLE), (qg.DARK_MEAN_LUM, C_POOR)]),
         ("sharpness", "Sharpness: Laplacian variance (log scale)", np.logspace(0, 4, 50), True,
-         [(16, C_POOR)]),
+         [(qg.BLURRY_SHARPNESS, C_POOR)]),
         ("sat_frac", "Share of the disc over-exposed (gray ≥ 245)", np.linspace(0, 1, 41), False,
-         [(0.25, C_POOR), (0.6, C_UNUSABLE)]),
+         [(qg.OVEREXPOSED_SAT, C_POOR), (qg.WASHED_OUT_SAT, C_POOR)]),
+        ("noise_sigma", "Pixel noise at 512 px (log scale)", np.logspace(-1.3, 1.6, 50), True,
+         [(qg.NOISY_WARNING_SIGMA, C_POOR), (qg.NOISY_SIGMA, C_UNUSABLE)]),
     ]
     for ax, (col, lab, bins, logx, thr) in zip(axes, specs):
         for d, c, name in ((e, C_ORIG, "EAM"), (i, C_AUG, "IDRiD")):
@@ -420,10 +404,9 @@ def fig_quality_hist(q: pd.DataFrame) -> str:
             ax.axvline(t, color=c, linestyle="--", linewidth=1.3)
         if logx:
             ax.set_xscale("log")
-        if col == "sat_frac":
+        if col in ("sat_frac", "noise_sigma"):
             ax.set_yscale("log")
             ax.set_ylabel("Share of images (log)")
-        if col == "sat_frac":
             ax.set_ylim(1e-5, 1.5)
             ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v * 100:g}%"))
         else:
@@ -447,26 +430,26 @@ def fig_flag_counts(q: pd.DataFrame) -> str:
         d = q[mask]
         for k, (name, _, _) in enumerate(FLAGS):
             m[k, j] = (d.flag == name).sum()
-        m[5, j] = (d.tier == "unusable").sum()
-        m[6, j] = (d.tier == "poor").sum()
-        m[7, j] = (d.tier != "ok").sum()
+        m[NF, j] = (d.tier == "unusable").sum()
+        m[NF + 1, j] = (d.tier == "poor").sum()
+        m[NF + 2, j] = (d.tier != "ok").sum()
     fig, ax = plt.subplots(figsize=(12, 5.6))
     title(fig, "Unusable and poor-quality images per cohort",
-          "Count and share of the cohort. Each image counts once, under its first matching flag (top to "
-          "bottom). Flags are heuristic thresholds, checked visually; 'poor' includes borderline gradable images.")
+          "Count and share of the cohort; each image counts once, under its first matching flag.\n"
+          "UNUSABLE = refused by the app before the model runs; poor = graded, with a warning.")
     share = m / n
     ax.imshow(np.where(m > 0, np.log1p(m), 0), cmap=SEQ, aspect="auto", vmin=0, vmax=np.log1p(m).max() * 1.15)
     for i in range(len(rows)):
         for j in range(len(cohorts)):
             txt = f"{m[i, j]}  ({share[i, j]:.2%})" if m[i, j] else "0"
             ax.text(j, i, txt, ha="center", va="center", fontsize=9.5,
-                    fontweight="bold" if i >= 5 else "normal",
+                    fontweight="bold" if i >= NF else "normal",
                     color="white" if np.log1p(m[i, j]) > 0.62 * np.log1p(m).max() * 1.15 else INK)
     ax.set_xticks(range(len(cohorts)), [f"{c}\nn={fmt(k)}" for (c, _), k in zip(cohorts, n)])
     ax.xaxis.tick_top()
     tiers = [t for _, t, _ in FLAGS]
-    ax.set_yticks(range(len(rows)), [f"{'UNUSABLE' if t == 'unusable' else 'poor'} · {r}" for r, t in zip(rows[:5], tiers)] + rows[5:])
-    ax.axhline(4.5, color="white", linewidth=4)
+    ax.set_yticks(range(len(rows)), [f"{'UNUSABLE' if t == 'unusable' else 'poor'} · {r}" for r, t in zip(rows[:NF], tiers)] + rows[NF:])
+    ax.axhline(NF - 0.5, color="white", linewidth=4)
     ax.axvline(2.5, color="white", linewidth=4)
     ax.grid(False)
     for sp in ax.spines.values():
@@ -615,7 +598,7 @@ def main(argv=None) -> int:
 
     print("Loading data ...")
     prov, clean, idrid = load_provided(), load_clean(), load_idrid()
-    q = add_flags(pd.read_csv(OUT / "image_quality.csv.gz"))
+    q = flag_frame(pd.read_csv(OUT / "image_quality.csv.gz"))
     q["path"] = [
         (EAM_ROOT / f) if ds == "EAM" else (IDRID_ROOT / "1. Original Images" / f)
         for ds, f in zip(q.dataset, q.file)
@@ -660,8 +643,8 @@ def main(argv=None) -> int:
     unusable = flagged[(flagged.dataset == "EAM") & (flagged.tier == "unusable")]
     figs.append(gallery(unusable, "13_unusable_eam_all_splits.png",
                         f"All {len(unusable)} unusable EAM images (clean v1, all splits)",
-                        "Black / near-black frames and fully washed-out photos: no retina can be assessed, yet each "
-                        "carries a grade label.", ncol=9, caption=flag_caption))
+                        "Black / near-black frames: no retina can be assessed, yet each carries a grade label. "
+                        "The app refuses these before the model runs.", ncol=9, caption=flag_caption))
     qi = q[q.dataset == "IDRiD"]
     worst = pd.concat([qi.nsmallest(5, "mean_lum"), qi.nsmallest(5, "sharpness")]).drop_duplicates("file")
     figs.append(gallery(worst, "14_idrid_lowest_quality.png",
@@ -694,7 +677,7 @@ def main(argv=None) -> int:
             for s, d in [("all", idrid)]
         },
         "quality_flags": {
-            key: {"n": int(len(d)), **{n: int((d.flag == n).sum()) for n, _, _ in FLAGS},
+            key: {"n": len(d), **{n: int((d.flag == n).sum()) for n, _, _ in FLAGS},
                   "unusable": int((d.tier == "unusable").sum()), "poor": int((d.tier == "poor").sum())}
             for key, d in [(f"EAM_{s}", d) for s, d in q[q.dataset == "EAM"].groupby("split")]
             + [("IDRiD_all", q[q.dataset == "IDRiD"])]

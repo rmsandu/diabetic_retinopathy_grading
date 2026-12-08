@@ -217,6 +217,7 @@ def score_json(s: AiScore) -> dict:
         "imageId": s.image_id, "grade": s.grade, "confidence": s.confidence,
         "modelVersion": s.model_version, "status": s.status, "pReferable": s.p_referable,
         "uncertain": s.uncertain, "probabilities": s.probabilities,
+        "qualityTier": s.quality_tier, "qualityReason": s.quality_reason,
     }
 
 
@@ -243,6 +244,7 @@ def workbench(request: Request, user: CurrentUser, db: DB) -> dict:
         mods_by_image.setdefault(m.image_id, []).append(mod_json(m))
     graded = {g.image_id for g in grades}
     is_admin = user.role == "admin"
+    visible = [s for s in scores if is_admin or s.image_id in graded]
     return {
         "userId": user.id,
         "isAdmin": is_admin,
@@ -259,7 +261,10 @@ def workbench(request: Request, user: CurrentUser, db: DB) -> dict:
             for g in grades
         },
         # Blinding: an AI score is only revealed after the clinician saved their own grade.
-        "aiScores": {s.image_id: score_json(s) for s in scores if is_admin or s.image_id in graded},
+        # Photos the quality gate refused have no AI grade. They are listed apart, because the
+        # current UI expects a grade in every aiScores entry.
+        "aiScores": {s.image_id: score_json(s) for s in visible if s.grade is not None},
+        "aiUngradable": {s.image_id: score_json(s) for s in visible if s.grade is None},
     }
 
 
@@ -378,15 +383,14 @@ class ScoreRequest(BaseModel):
 
 
 def store_score(db: Session, image_id: str, pred: dict) -> None:
-    probs = list(pred["probabilities"].values())
-    argmax = max(range(len(probs)), key=probs.__getitem__)
+    """Store one prediction. A photo refused by the quality gate is stored with no grade."""
+    quality = pred.get("quality") or {}
     db.merge(AiScore(
-        image_id=image_id, status=pred["status"],
-        grade=pred["pred_grade"] if pred["pred_grade"] is not None else argmax,
+        image_id=image_id, status=pred["status"], grade=pred["pred_grade"],
         confidence=pred["confidence"], probabilities=pred["probabilities"],
         p_referable=pred["p_referable"], uncertain=pred["uncertain"],
-        quality_tier=(pred.get("quality") or {}).get("tier"), model_version=pred["model_version"],
-        scored_at=datetime.now(UTC),
+        quality_tier=quality.get("tier"), quality_reason=quality.get("reason"),
+        model_version=pred["model_version"], scored_at=datetime.now(UTC),
     ))
 
 

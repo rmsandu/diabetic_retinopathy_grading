@@ -224,6 +224,8 @@
   "EAM_test": {
    "n": 8871,
    "black": 2,
+   "noisy": 0,
+   "noisy_warning": 0,
    "washed_out": 0,
    "very_dark": 10,
    "overexposed": 4,
@@ -234,26 +236,32 @@
   "EAM_train": {
    "n": 70968,
    "black": 21,
+   "noisy": 0,
+   "noisy_warning": 0,
    "washed_out": 15,
    "very_dark": 94,
    "overexposed": 23,
    "blurry": 63,
-   "unusable": 36,
-   "poor": 180
+   "unusable": 21,
+   "poor": 195
   },
   "EAM_val": {
    "n": 8871,
    "black": 4,
+   "noisy": 0,
+   "noisy_warning": 0,
    "washed_out": 2,
    "very_dark": 10,
    "overexposed": 2,
    "blurry": 8,
-   "unusable": 6,
-   "poor": 20
+   "unusable": 4,
+   "poor": 22
   },
   "IDRiD_all": {
    "n": 516,
    "black": 0,
+   "noisy": 0,
+   "noisy_warning": 0,
    "washed_out": 0,
    "very_dark": 0,
    "overexposed": 0,

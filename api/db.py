@@ -11,6 +11,7 @@ DATABASE_URL examples
 
 from __future__ import annotations
 
+import logging
 import os
 import uuid
 from collections.abc import Iterator
@@ -33,6 +34,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 DEFAULT_DATABASE_URL = "sqlite:///data/workbench.db"
+log = logging.getLogger(__name__)
 
 
 def utcnow() -> datetime:
@@ -121,20 +123,26 @@ class GradeModification(Base):
 
 
 class AiScore(Base):
-    """Latest model output per image (precomputed so clinicians never wait on the model)."""
+    """Latest model output per image (precomputed so clinicians never wait on the model).
+
+    status "ungradable": the quality gate (src/quality_gate.py) refused the photo before the model
+    ran (black, or buried in noise), so grade, confidence and probabilities are null and
+    quality_reason says why. A "poor" photo is graded and quality_reason holds the warning.
+    """
 
     __tablename__ = "ai_scores"
     image_id: Mapped[str] = mapped_column(ForeignKey("cases.image_id", ondelete="CASCADE"), primary_key=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="graded")
-    grade: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # argmax, also when ungradable
-    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    grade: Mapped[int | None] = mapped_column(SmallInteger)  # null when ungradable
+    confidence: Mapped[float | None] = mapped_column(Float)
     probabilities: Mapped[dict | None] = mapped_column(JSON)
     p_referable: Mapped[float | None] = mapped_column(Float)
     uncertain: Mapped[bool | None] = mapped_column(Boolean)
     quality_tier: Mapped[str | None] = mapped_column(String(16))
+    quality_reason: Mapped[str | None] = mapped_column(Text)
     model_version: Mapped[str] = mapped_column(Text, nullable=False)
     scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    __table_args__ = (CheckConstraint("grade between 0 and 4", name="ai_scores_grade_check"),)
+    __table_args__ = (CheckConstraint("grade is null or grade between 0 and 4", name="ai_scores_grade_check"),)
 
 
 class GroundTruth(Base):
@@ -164,7 +172,34 @@ def init_engine(url: str | None = None):
     _engine = create_engine(url, pool_pre_ping=True)
     _Session = sessionmaker(bind=_engine, expire_on_commit=False)
     Base.metadata.create_all(_engine)
+    upgrade_ai_scores(_engine)
     return _engine
+
+
+def upgrade_ai_scores(engine) -> None:
+    """Bring an ai_scores table created before the quality gate up to date (idempotent).
+
+    create_all does not alter existing tables. Older tables have grade/confidence NOT NULL and no
+    quality_reason column. PostgreSQL is altered in place. SQLite cannot drop NOT NULL, so there
+    the table is recreated: AI scores are derived data, re-run the scoring to fill it again.
+    """
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    if not insp.has_table("ai_scores"):
+        return
+    cols = {c["name"]: c for c in insp.get_columns("ai_scores")}
+    if "quality_reason" in cols and cols["grade"]["nullable"]:
+        return
+    if engine.dialect.name == "sqlite":
+        AiScore.__table__.drop(engine)
+        AiScore.__table__.create(engine)
+        log.warning("ai_scores recreated for the quality gate (nullable grade); re-run the AI scoring")
+        return
+    with engine.begin() as conn:
+        conn.execute(text("alter table ai_scores add column if not exists quality_reason text"))
+        conn.execute(text("alter table ai_scores alter column grade drop not null"))
+        conn.execute(text("alter table ai_scores alter column confidence drop not null"))
 
 
 def get_session() -> Iterator[Session]:

@@ -1,0 +1,5 @@
+image_id,kind,origin_dataset,origin_folder,origin_image,origin_grade,noise_sigma,seed
+QC-BLACK-01,black,EAM,val/0,35762_left-600,0,,
+QC-BLACK-02,black,EAM,train/0,3517_left-600,0,,
+QC-NOISE-01,noisy,IDRiD,b. Testing Set,IDRiD_001,4,150,1
+QC-NOISE-02,noisy,IDRiD,b. Testing Set,IDRiD_002,4,150,2

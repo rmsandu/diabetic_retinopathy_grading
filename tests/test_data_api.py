@@ -15,6 +15,7 @@ pytest.importorskip("jwt")
 from tests.test_serving import (
     fundus_like,
     jpeg_bytes,
+    make_fake_eam_black,
     make_fake_idrid,
     tiny_model_dir,  # noqa: F401 - pytest fixture
     write_fake_metadata,
@@ -160,7 +161,8 @@ def test_import_script_loads_cases_truth_and_scores(env, tiny_model_dir, capsys)
     make_fake_idrid(tmp / "idrid")
     write_fake_metadata(tmp / "meta.csv")
     rc = imp.main(["--idrid-dir", str(tmp / "idrid"), "--metadata-csv", str(tmp / "meta.csv"),
-                   "--max-side", "256", "--score", "--model-dir", str(tiny_model_dir), "--device", "cpu"])
+                   "--max-side", "256", "--score", "--model-dir", str(tiny_model_dir), "--device", "cpu",
+                   "--no-examples"])
     assert rc == 0
     assert "QWK" in capsys.readouterr().out
     admin_h, _ = signup(c, "admin@example.org")
@@ -173,8 +175,57 @@ def test_import_script_loads_cases_truth_and_scores(env, tiny_model_dir, capsys)
     assert (tmp / "images/idrid/IDRID-I-0005.jpg").exists()
     # re-running is an upsert, not a duplicate
     assert imp.main(["--idrid-dir", str(tmp / "idrid"), "--metadata-csv", str(tmp / "meta.csv"),
-                     "--max-side", "256"]) == 0
+                     "--max-side", "256", "--no-examples"]) == 0
     assert len(c.get("/api/workbench", headers=admin_h).json()["cases"]) == 5
+
+
+def test_import_adds_quality_examples_stored_as_ungradable(env, tiny_model_dir, capsys):  # noqa: F811
+    """The 4 demo examples become cases; the gate refuses them, so their AI score has no grade."""
+    c, tmp = env
+    import scripts.import_idrid_to_db as imp
+
+    make_fake_idrid(tmp / "idrid")
+    write_fake_metadata(tmp / "meta.csv")
+    make_fake_eam_black(tmp / "eam")
+    args = ["--idrid-dir", str(tmp / "idrid"), "--metadata-csv", str(tmp / "meta.csv"), "--max-side", "256",
+            "--eam-dir", str(tmp / "eam")]
+    assert imp.main([*args, "--score", "--model-dir", str(tiny_model_dir), "--device", "cpu"]) == 0
+    assert "Quality-gate examples added: 4 of 4" in capsys.readouterr().out
+    admin_h, _ = signup(c, "admin@example.org")
+    wb = c.get("/api/workbench", headers=admin_h).json()
+    qc = {x["imageId"] for x in wb["cases"] if x["imageId"].startswith("QC-")}
+    assert qc == {"QC-BLACK-01", "QC-BLACK-02", "QC-NOISE-01", "QC-NOISE-02"}
+    assert not qc & set(wb["aiScores"])  # the current UI expects a grade in every aiScores entry
+    ung = wb["aiUngradable"]
+    assert set(ung) == qc and all(s["grade"] is None and s["confidence"] is None for s in ung.values())
+    assert ung["QC-NOISE-01"]["status"] == "ungradable" and "noise" in ung["QC-NOISE-01"]["qualityReason"]
+    assert len(set(wb["aiScores"])) == 5
+    assert len(c.get("/api/ground-truth", headers=admin_h).json()) == 5  # no reference grade for examples
+    assert (tmp / "images/examples/QC-BLACK-01.jpg").exists()
+    # re-run is an upsert; without the EAM folder only the 2 noisy examples are refreshed
+    assert imp.main([*args[:-2], "--eam-dir", str(tmp / "missing")]) == 0
+    assert "Quality-gate examples added: 2 of 4" in capsys.readouterr().out
+    assert len(c.get("/api/workbench", headers=admin_h).json()["cases"]) == 9
+
+
+def test_old_ai_scores_table_is_upgraded(tmp_path):
+    """A table created before the quality gate (grade NOT NULL) accepts ungradable scores after init."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from api import db as dbmod
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    eng = create_engine(url)
+    with eng.begin() as conn:
+        conn.execute(text("create table ai_scores (image_id varchar(64) primary key, status varchar(16) not null, "
+                          "grade smallint not null, confidence float not null, probabilities json, "
+                          "p_referable float, uncertain boolean, quality_tier varchar(16), "
+                          "model_version text not null, scored_at timestamp)"))
+    eng.dispose()
+    engine = dbmod.init_engine(url)
+    cols = {x["name"]: x for x in inspect(engine).get_columns("ai_scores")}
+    assert cols["grade"]["nullable"] and "quality_reason" in cols
+    dbmod.init_engine(url)  # idempotent
 
 
 def test_google_login_creates_users_with_roles(env, monkeypatch):

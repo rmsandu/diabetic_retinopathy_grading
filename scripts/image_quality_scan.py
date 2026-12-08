@@ -1,17 +1,10 @@
 """Image-quality scan of the EAM canonical images and IDRiD.
 
 Computes simple, explainable per-image quality measures (no learned model) and writes them to
-`reports/data_overview/image_quality.csv.gz`. The flags and thresholds are applied in
-`scripts/data_overview.py`, so they can be tuned without re-scanning.
-
-Measures (computed after cropping to the fundus and resizing to 512 px):
-  fov_frac      share of pixels brighter than the black background (gray > 15) in the full frame
-  max_lum       99.9th percentile of gray in the full frame (all-black frames stay < ~20)
-  mean_lum      mean gray inside the fundus disc
-  green_std     contrast: std of the green channel inside the (eroded) disc
-  sat_frac      share of disc pixels with gray >= 245 (over-exposure / flare)
-  sharpness     variance of the Laplacian of the green channel inside the disc (blur)
-  noise_sigma   pixel-noise estimate (Immerkaer 1996) of the green channel inside the disc
+`reports/data_overview/image_quality.csv.gz`. Measures, flags and thresholds are defined once in
+src/quality_gate.py, the same code the app's quality gate runs before the model:
+fov_frac, max_lum, mean_lum, green_std, sat_frac, sharpness, noise_sigma.
+`scripts/data_overview.py` applies the flags to this file, so rules can change without re-scanning.
 
 Usage:
   .venv/bin/python scripts/image_quality_scan.py [--workers 20]
@@ -24,53 +17,19 @@ import sys
 from multiprocessing import Pool
 from pathlib import Path
 
-import cv2
-import numpy as np
 import pandas as pd
-from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from src import quality_gate
+
 EAM_ROOT = ROOT / "data/eam/augmented_resized_V2"
 IDRID_ROOT = ROOT / "data/idrid/B. Disease Grading"
 OUT = ROOT / "reports/data_overview/image_quality.csv.gz"
-SIDE = 512
-BG_THRESHOLD = 15
 
 
 def measure(path: str) -> dict:
-    img = Image.open(path)
-    img.draft("RGB", (1100, 1100))  # fast JPEG downscale for the 4288x2848 IDRiD photos
-    rgb = np.asarray(img.convert("RGB"))
-    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    mask_full = gray > BG_THRESHOLD
-    out = {
-        "fov_frac": float(mask_full.mean()),
-        "max_lum": float(np.percentile(gray, 99.9)),
-    }
-    if mask_full.sum() < 100:
-        return out | {"mean_lum": float(gray.mean()), "green_std": 0.0, "sat_frac": 0.0,
-                      "sharpness": 0.0, "noise_sigma": 0.0}
-    rows = np.where(mask_full.any(axis=1))[0]
-    cols = np.where(mask_full.any(axis=0))[0]
-    crop = rgb[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-    crop = cv2.resize(crop, (SIDE, SIDE), interpolation=cv2.INTER_AREA)
-    g = crop[..., 1]
-    gr = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
-    disc = gr > BG_THRESHOLD
-    inner = cv2.erode(disc.astype(np.uint8), np.ones((15, 15), np.uint8)).astype(bool)
-    if inner.sum() < 100:
-        inner = disc
-    lap = cv2.Laplacian(g.astype(np.float32), cv2.CV_32F, ksize=3)
-    # Immerkaer (1996) fast noise estimate: a 3x3 kernel that cancels smooth structure.
-    k = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], np.float32)
-    resid = np.abs(cv2.filter2D(g.astype(np.float32), cv2.CV_32F, k))
-    return out | {
-        "mean_lum": float(gr[disc].mean()),
-        "green_std": float(g[inner].std()),
-        "sat_frac": float((gr[disc] >= 245).mean()),
-        "sharpness": float(lap[inner].var()),
-        "noise_sigma": float(np.sqrt(np.pi / 2) / 6 * resid[inner].mean()),
-    }
+    return quality_gate.measure(quality_gate.load_rgb(path))
 
 
 def _job(item):

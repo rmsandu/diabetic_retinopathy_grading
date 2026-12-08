@@ -105,7 +105,7 @@ gcloud run jobs deploy dr-import --image "$IMAGE" "${COMMON[@]}" \
   --set-cloudsql-instances "$CONN" --memory 4Gi --cpu 2 --task-timeout 3600 --max-retries 0 \
   --add-volume "name=raw,type=cloud-storage,bucket=${BUCKET},readonly=true" \
   --add-volume-mount "volume=raw,mount-path=/raw" \
-  --command python --args "scripts/import_idrid_to_db.py,--idrid-dir,/raw/idrid-raw,--score,--device,cpu"
+  --command python --args "scripts/import_idrid_to_db.py,--idrid-dir,/raw/idrid-raw,--eam-dir,/raw/eam-raw,--score,--device,cpu"
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')
 echo
