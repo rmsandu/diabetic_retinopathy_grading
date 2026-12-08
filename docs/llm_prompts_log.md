@@ -434,3 +434,11 @@ python3 scripts/log_prompt.py \
 - **Modified:** Asked first which meaning of 'score a photo' was wanted (upload+score, score only, or a private quick check); the user chose score only and keeping blinding.
 - **Discarded:** Letting clinicians upload photos (would add cases to the shared study list); a private 'photo in, grade out' check (that was the /predict route removed in Entry 046).
 - **Notes:** pytest data API 22 passed on SQLite and PostgreSQL 16; vitest 24 passed; tsc clean.
+
+### Entry 049 — 2026-12-08T17:30:00+01:00
+- **Phase:** Presentation (model card, latency, cost)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `start preparing the presentation for tomorrow (slides) ... prepare a list of WHYs ... write a proper documentation on the model i used, where did i get it from, how i fine-tuned, how long it took. compute the latency, computational cost, the cloud costs as well.` / `use the color scheme from the UI, but keep the background slides white and compatible with google slides`
+- **Adopted:** docs/model_card.md (base checkpoint, data, recipe vs benchmark, training duration from logs: A-512 13.4 epochs x 654 s = 2.4 GPU-h, best epoch 11 at 2.0 h; all runs 17.6 GPU-h; results with CIs; latency; serving cost; limitations). scripts/bench_latency.py (CPU/MPS/CUDA p50/p95, random weights, 256 and 512 px). Measured in the cloud workspace (Xeon, 4 vCPU, fp32, batch 1): 27.58M params, 47.4 GFLOPs at 512 px (11.9 at 256), p50 431/268/150 ms at 1/2/4 threads. Cloud cost estimate from Google list prices (8 Dec 2026): about USD 10/month for the demo, mostly Cloud SQL db-f1-micro. Deck (pptx, white slides, UI teal/navy palette, QR-code citations) and WHYs list in the project's presentation folder.
+- **Modified:** Results figures redrawn with neutral titles for the talk; existing analysis figures whose titles compared against the published number were not reused on slides.
+- **Discarded:** M5 MacBook latency (not reachable from the cloud workspace; run scripts/bench_latency.py on the Mac). Zurich-specific Cloud SQL prices (not listed on the pricing page; default-region prices used and labelled).
