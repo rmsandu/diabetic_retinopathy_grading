@@ -18,20 +18,24 @@ What the 4090 does **not** need: Docker (Cloud Build builds the image in Google 
 (the built web UI is committed in `web/`; its source is in `frontend/`), a GPU for the cloud part
 (the cloud runs on CPU; the GPU is only used for the optional local check in step 3).
 
-Status (7 Dec): tested with random weights, synthetic images and a mocked Google token. Not yet
-run against a real Google Cloud project, a real Google sign-in or the real weights.
+Status (8 Dec): CI tests every push, including the Cloud Run Docker image against PostgreSQL 16
+(random-weights model, mocked Google token). The real weights pass `tests/test_real_model.py` on
+the 4090 (all 516 IDRiD photos graded, metrics match the offline evaluation). Not yet run against a
+real Google Cloud project or a real Google sign-in: that is what this guide does.
 
 ---
 
-## Step 0. Merge PR 6 and update the 4090
+## Step 0. Update the 4090
 
-PR 6 (`claude/own-sql-backend`) targets the **gpu-swin-training** branch (not main).
-After merging it on GitHub, on the 4090:
+Deploy from **gpu-swin-training** (it is the working main branch; `main` is still the initial
+commit). Merge any open pull request into it first and check that its CI run is green
+(GitHub → Actions). Then, on the 4090:
 
 ```bash
 cd <your repo folder on the 4090>
 git checkout gpu-swin-training
 git pull
+git status                                       # must be clean: Cloud Build uploads this folder
 ls models/clean_v1_A_ce_512/model.safetensors   # must exist (~110 MB)
 ls data/idrid                                    # the IDRiD "B. Disease Grading" download
 ls web/_shell.html                               # the built web UI (comes with the merge)
@@ -80,6 +84,7 @@ the GPU. It confirms the real weights and the IDRiD files before you pay for any
 
 ```bash
 pip install -r requirements-serve.txt   # in the training env (torch is already there)
+pytest tests/test_real_model.py -q      # ~1 min: the served model on all 516 IDRiD photos
 DATABASE_URL=sqlite:////tmp/dr_check.db IMAGE_DIR=/tmp/dr_check_images \
   python scripts/import_idrid_to_db.py --idrid-dir data/idrid --score --device cuda
 ```
@@ -125,8 +130,18 @@ What it does, in order (safe to re-run; it reuses what already exists):
 | 7 | Builds the image in Cloud Build (uploads ~150 MB, mostly the model) | `dr-workbench:<timestamp>` |
 | 8 | Deploys the web app (2 CPU, 2 GiB, 0–2 instances, public URL, Google sign-in) | Cloud Run service `dr-workbench` |
 | 9 | Deploys the import job (not run yet) | Cloud Run job `dr-import` |
+| 10 | Smoke test of the new service (`scripts/smoke_test.py`, waits for the model to load) | prints `[ok]` / `[FAIL]` lines |
 
-At the end it prints `Deployed: https://dr-workbench-....run.app`. Note that URL.
+At the end it prints `Deployed: https://dr-workbench-....run.app`. Note that URL. The smoke test
+needs no data and no sign-in; every line should be `[ok]`. Before step 6, "Google sign-in is
+configured" is `[ok]` too (it only checks the client ID is set, not the origin).
+
+Re-running step 4 (for example after a code change) sets the service's environment variables to
+the values you exported, so export the same `ALLOWED_EMAILS` etc. again. The database and the
+secrets are kept. `/predict` (one photo in, a grade out; nothing is stored) is open to anyone with
+the URL. To require an `X-API-Key` header for it:
+`gcloud run services update dr-workbench --region europe-west6 --update-env-vars API_KEY=<random>`
+(a re-run of step 4 removes it again).
 
 ## Step 5. Load IDRiD into the cloud (~10–20 min)
 
@@ -155,6 +170,9 @@ It can take a few minutes to take effect.
    (ground truth, scoring).
 4. Ask one doctor to sign in from their phone or laptop; they become a clinician automatically.
    Anyone not on `ALLOWED_EMAILS` gets "not on the list of demo users".
+5. Optional, from the 4090: the smoke test with a real photo through the model (it prints the
+   AI grade; the IDRiD label of this test photo is 4):
+   `python3 scripts/smoke_test.py <URL> --signup closed --expect-google --image "data/idrid/B. Disease Grading/1. Original Images/b. Testing Set/IDRiD_001.jpg"`
 
 Change who may sign in later (no rebuild):
 
@@ -203,6 +221,8 @@ written numbers here because they change.
 | "x@gmail.com is not on the list of demo users" | Add it to `ALLOWED_EMAILS` (step 7). |
 | Cloud Build fails with a permission error on a new project | New projects build with the Compute Engine default service account. Grant it the builder role: `gcloud projects add-iam-policy-binding $PROJECT_ID --member serviceAccount:$(gcloud projects describe $PROJECT_ID --format 'value(projectNumber)')-compute@developer.gserviceaccount.com --role roles/cloudbuild.builds.builder`, then re-run step 4. |
 | `--allow-unauthenticated` refused | An organization policy blocks public services (only on company/university accounts). Use a personal project. |
+| New revision does not start; log says "SECRET_KEY must be set" | The service lost its secret binding (for example after a manual deploy without `--set-secrets`). Re-run step 4, which binds `dr-secret-key`. The previous revision keeps serving until then. |
+| Smoke test `[FAIL]` after step 4 | Read the failing line; then the logs (next row). "sign-up is closed" failing means `ALLOW_SIGNUP` is not `0`. |
 | Page loads, then "Cannot reach the backend" | Check logs: `gcloud run services logs read dr-workbench --region europe-west6 --limit 50`. |
 | Import job failed | `gcloud run jobs executions list --job dr-import --region europe-west6`, then the logs command `gcp_import.sh` printed. Re-running is safe (it updates existing rows instead of adding duplicates). |
 | First request after a pause is slow | Cold start (model load). Use min-instances 1 on demo day. |

@@ -2,7 +2,7 @@
 
     python scripts/smoke_test.py http://localhost:8080
     python scripts/smoke_test.py https://dr-workbench-xyz.a.run.app --signup closed --expect-google \
-        --image data/idrid/.../IDRiD_001.jpg --expect-grade 2
+        --image "data/idrid/B. Disease Grading/1. Original Images/b. Testing Set/IDRiD_001.jpg"
 
 Checks: /health answers with a model version, / serves the web UI and its assets, /api/config
 answers, the workbench refuses a request without sign-in, sign-up is open/closed as expected, and

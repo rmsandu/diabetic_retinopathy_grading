@@ -104,23 +104,23 @@ Same as section 1 on a Linux server. Things to change for real patient data, not
 See `docs/serving_guide.md`: the same container on Cloud Run, Cloud SQL for PostgreSQL, images
 in a Cloud Storage bucket, secrets in Secret Manager, Google sign-in. Three scripts in `deploy/`.
 
-## 5. What was tested (cloud container, 7 Dec)
+## 5. What was tested
 
-- `tests/test_data_api.py` (10 tests, incl. Google sign-in with a mocked token and UI serving) on SQLite **and on PostgreSQL 16**: sign-up/login, blinding,
-  edit history, admin-only routes, signed image links, upload validation, scoring, import.
+Automated, on every push: see "Tests and checks" in `docs/serving_guide.md` (backend tests on
+SQLite and PostgreSQL 16, UI tests, the Docker image with a smoke test, and on the 4090 the real
+weights on all 516 IDRiD photos). The container refuses to start without a `SECRET_KEY` of at
+least 32 characters; `.env` must set one.
+
+By hand on 7 Dec:
 - `docker compose` stack built and run with a **random-weights** model and 5 synthetic test images:
   import, sign-up, workbench, image loading, saving a grade (row + history in Postgres), AI
   score revealed after the grade, all through the real frontend in a headless browser.
 - One-URL mode (UI + `/api` from one uvicorn process): login page with the real Google button,
   email fallback, workbench, signed image links honour `X-Forwarded-Proto: https`.
-- **Not tested:** your real weights and IDRiD files, the Mac itself, the cloud path, a real
-  Google sign-in (needs your OAuth client).
+- **Not tested:** the Mac itself, the cloud path, a real Google sign-in (needs your OAuth client).
 
 ## 6. Relation to Lovable
 
-Lovable is no longer needed to run anything. The UI code now lives in `frontend/` of this repo
-(moved from `retina-review`, which Lovable was connected to); we build it ourselves and serve it
-from our container. Its data
-no longer goes to Lovable Cloud.
-The old Lovable Cloud tables are untouched; nothing is migrated out of them (they only held the
-sample cases and anything you graded there).
+Lovable is no longer needed to run anything. The UI code lives in `frontend/` (moved from
+`retina-review`, which Lovable was connected to) and is served from our own container. The old
+Lovable Cloud tables were not migrated (they only held sample cases).
