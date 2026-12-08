@@ -1,2 +1,2 @@
-Built by deploy/build_web.sh from frontend @ 3eee9c4 (last commit touching it).
+Built by deploy/build_web.sh from frontend @ d9720d3 (last commit touching it).
 Rebuild after UI changes: bash deploy/build_web.sh

@@ -126,8 +126,11 @@ function AuthPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground">
             AI Assisted Workflow for Retina Diseases
           </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Sign in to grade fundus images. AI scores stay hidden until you save your own grade.
+          <p className="mt-2 text-sm font-medium text-foreground">
+            Grade a colour fundus photograph on the 5-stage ICDR scale.
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Sign in to start. The AI grade stays hidden until you save your own grade.
           </p>
         </div>
         <div

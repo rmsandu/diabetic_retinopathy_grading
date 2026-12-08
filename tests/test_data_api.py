@@ -44,10 +44,17 @@ def env(tmp_path, tiny_model_dir, monkeypatch):  # noqa: F811
         yield client, tmp_path
 
 
-def signup(client, email, password="correct-horse"):
+def signup(client, email, password="correct-horse", profile=True):
+    """Registers an account; with profile=True also saves a clinician name and doctor ID, which
+    grading requires."""
     r = client.post("/api/auth/register", json={"email": email, "password": password})
     assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['token']}"}, r.json()["user"]
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+    if profile:
+        p = client.put("/api/me/profile", headers=headers,
+                       json={"fullName": f"Dr {email.split('@')[0]}", "doctorId": f"ID-{email.split('@')[0]}"})
+        assert p.status_code == 200, p.text
+    return headers, r.json()["user"]
 
 
 def seed_cases(client, admin_h, n=3):
@@ -119,6 +126,69 @@ def test_blinding_history_and_admin_rules(env):
               json=[{"imageId": "IDRiD_001", "drGrade": 2, "dmeRisk": 1}, {"imageId": "X", "drGrade": 0}])
     assert r.json() == {"saved": 1, "skipped": 1}
     assert c.get("/api/ground-truth", headers=admin_h).json()[0]["drGrade"] == 2
+
+
+def test_grading_needs_a_saved_profile_and_records_email_and_model(env):
+    c, _ = env
+    admin_h, _ = signup(c, "admin@example.org")
+    doc_h, _ = signup(c, "doc@example.org", profile=False)
+    seed_cases(c, admin_h, n=2)
+    assert c.post("/api/score", headers=admin_h, json={"batchSize": 1}).json()["scored"] == 1  # IDRiD_000 only
+
+    wb = c.get("/api/workbench", headers=doc_h).json()
+    assert wb["profileComplete"] is False and wb["email"] == "doc@example.org"
+    r = c.put("/api/grades/IDRiD_000", headers=doc_h, json=GRADE)
+    assert r.status_code == 409 and "doctor ID" in r.json()["detail"]
+    c.put("/api/me/profile", headers=doc_h, json={"fullName": "Dr Who", "doctorId": ""})
+    assert c.put("/api/grades/IDRiD_000", headers=doc_h, json=GRADE).status_code == 409  # ID still empty
+
+    assert c.put("/api/me/profile", headers=doc_h,
+                 json={"fullName": "Dr Who", "doctorId": "D-42"}).status_code == 200
+    assert c.get("/api/workbench", headers=doc_h).json()["profileComplete"] is True
+    # the saved profile is recorded, not what the request body claims
+    assert c.put("/api/grades/IDRiD_000", headers=doc_h,
+                 json=GRADE | {"doctorId": "SPOOF", "clinicianName": "Someone else"}).status_code == 200
+    assert c.put("/api/grades/IDRiD_001", headers=doc_h, json=GRADE).status_code == 200  # not scored yet
+
+    wb = c.get("/api/workbench", headers=doc_h).json()
+    serving = c.get("/api/config").json()["modelVersion"]
+    scored = wb["aiScores"]["IDRiD_000"]["modelVersion"]
+    assert serving and scored
+    g0, g1 = wb["grades"]["IDRiD_000"], wb["grades"]["IDRiD_001"]
+    assert (g0["doctorId"], g0["clinicianName"], g0["userEmail"]) == ("D-42", "Dr Who", "doc@example.org")
+    assert g0["modelVersion"] == scored and g1["modelVersion"] == serving
+    m = g0["modifications"][0]
+    assert (m["doctorId"], m["userEmail"], m["modelVersion"]) == ("D-42", "doc@example.org", scored)
+
+
+def test_old_grades_tables_get_the_audit_columns(tmp_path):
+    """Grades saved before the email / model columns existed keep working and get the email."""
+    from sqlalchemy import create_engine, inspect, text
+
+    from api import db as dbmod
+
+    url = f"sqlite:///{tmp_path / 'old.db'}"
+    eng = create_engine(url)
+    with eng.begin() as conn:
+        conn.execute(text("create table users (id varchar(36) primary key, email varchar(320) not null, "
+                          "password_hash text not null, role varchar(16) not null, full_name text not null, "
+                          "doctor_id text not null, created_at timestamp)"))
+        conn.execute(text("insert into users values ('u1', 'old@example.org', 'x', 'clinician', 'Dr O', 'D-1', null)"))
+        for table, when in (("grades", "graded_at"), ("grade_modifications", "created_at")):
+            conn.execute(text(f"create table {table} (id varchar(36) primary key, image_id varchar(64) not null, "
+                              "user_id varchar(36) not null, doctor_id text not null, clinician_name text not null, "
+                              "image_quality varchar(16) not null, grade smallint, lesions json not null, "
+                              f"referable boolean, comment text not null, {when} timestamp)"))
+            conn.execute(text(f"insert into {table} values ('g1', 'IDRiD_001', 'u1', 'D-1', 'Dr O', 'good', 2, "
+                              "'[]', 1, '', null)"))
+    eng.dispose()
+    engine = dbmod.init_engine(url)
+    for table in ("grades", "grade_modifications"):
+        assert {"user_email", "model_version"} <= {c["name"] for c in inspect(engine).get_columns(table)}
+        with engine.connect() as conn:
+            row = conn.execute(text(f"select user_email, model_version from {table}")).one()
+        assert tuple(row) == ("old@example.org", None)
+    dbmod.init_engine(url)  # idempotent
 
 
 def test_ungradable_grade_is_stored_without_grade(env):
@@ -426,8 +496,10 @@ def normalized_workbench(wb: dict) -> dict:
         case["imageUrl"] = f"/api/images/{case['imageId']}?exp=0&sig=fixture"
     for g in wb["grades"].values():
         g["gradedAt"] = "2026-12-08T10:00:00+00:00"
+        g["modelVersion"] = "clean_v1_A_ce_512@fixture"
         for m in g["modifications"]:
             m["timestamp"] = "2026-12-08T10:00:00+00:00"
+            m["modelVersion"] = "clean_v1_A_ce_512@fixture"
     for group in ("aiScores", "aiUngradable"):
         for s in wb[group].values():
             s["modelVersion"] = "clean_v1_A_ce_512@fixture"

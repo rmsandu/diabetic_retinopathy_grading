@@ -132,12 +132,18 @@ def verify_google_credential(credential: str) -> dict:
     return id_token.verify_oauth2_token(credential, google_requests.Request(), google_client_id())
 
 
+def serving_model_version(request: Request) -> str | None:
+    predictor = getattr(request.app.state, "predictor", None)
+    return getattr(predictor, "model_version", None)
+
+
 @router.get("/config")
-def public_config() -> dict:
-    """What the sign-in page needs to know (no secrets)."""
+def public_config(request: Request) -> dict:
+    """What the sign-in page, the footer and the model page need to know (no secrets)."""
     return {
         "googleClientId": google_client_id() or None,
         "passwordSignup": os.environ.get("ALLOW_SIGNUP", "0") == "1",
+        "modelVersion": serving_model_version(request),
     }
 
 
@@ -229,7 +235,13 @@ def mod_json(m: GradeModification) -> dict:
         "timestamp": m.created_at.isoformat(), "doctorId": m.doctor_id, "clinicianName": m.clinician_name,
         "grade": m.grade if m.grade is not None else 0, "lesions": m.lesions,
         "imageQuality": m.image_quality, "referable": bool(m.referable), "comment": m.comment,
+        "userEmail": m.user_email, "modelVersion": m.model_version,
     }
+
+
+def profile_complete(u: User) -> bool:
+    """Grading needs a saved clinician name and doctor ID (stored on the account)."""
+    return bool(u.full_name.strip() and u.doctor_id.strip())
 
 
 @router.get("/workbench")
@@ -251,14 +263,17 @@ def workbench(request: Request, user: CurrentUser, db: DB) -> dict:
     return {
         "userId": user.id,
         "isAdmin": is_admin,
+        "email": user.email,
         "fullName": user.full_name,
         "doctorId": user.doctor_id,
+        "profileComplete": profile_complete(user),
         "cases": [case_json(c, base) for c in cases],
         "grades": {
             g.image_id: {
                 "imageId": g.image_id, "doctorId": g.doctor_id, "clinicianName": g.clinician_name,
                 "grade": g.grade if g.grade is not None else 0, "lesions": g.lesions,
                 "imageQuality": g.image_quality, "referable": bool(g.referable), "comment": g.comment,
+                "userEmail": g.user_email, "modelVersion": g.model_version,
                 "gradedAt": g.graded_at.isoformat(), "modifications": mods_by_image.get(g.image_id, []),
             }
             for g in grades
@@ -273,7 +288,8 @@ def workbench(request: Request, user: CurrentUser, db: DB) -> dict:
 
 
 class GradeIn(BaseModel):
-    doctorId: str = Field(min_length=1, max_length=100)
+    # Ignored: the saved profile (PUT /me/profile) is recorded instead. Kept for older clients.
+    doctorId: str = Field("", max_length=100)
     clinicianName: str = Field("", max_length=200)
     grade: int = Field(ge=0, le=4)
     lesions: list[str] = Field(default_factory=list, max_length=20)
@@ -284,16 +300,23 @@ class GradeIn(BaseModel):
 
 
 @router.put("/grades/{image_id}")
-def save_grade(image_id: str, body: GradeIn, user: CurrentUser, db: DB) -> dict:
+def save_grade(image_id: str, body: GradeIn, request: Request, user: CurrentUser, db: DB) -> dict:
+    """Saves the clinician's grade with its audit metadata: the saved name and doctor ID, the
+    sign-in email, and the model version of the AI score it is compared with (or, if the photo is
+    not scored yet, of the model this server runs, which will score it)."""
     if db.get(Case, image_id) is None:
         raise HTTPException(status_code=404, detail="Unknown image.")
+    if not profile_complete(user):
+        raise HTTPException(status_code=409, detail="Save your name and doctor ID first.")
+    score = db.get(AiScore, image_id)
     ungradable = body.imageQuality == "ungradable"
     when = body.gradedAt or datetime.now(UTC)
     fields = {
-        "doctor_id": body.doctorId, "clinician_name": body.clinicianName,
+        "doctor_id": user.doctor_id, "clinician_name": user.full_name,
         "image_quality": body.imageQuality, "grade": None if ungradable else body.grade,
         "lesions": body.lesions, "referable": None if ungradable else body.referable,
-        "comment": body.comment,
+        "comment": body.comment, "user_email": user.email,
+        "model_version": score.model_version if score else serving_model_version(request),
     }
     row = db.scalar(select(Grade).where(Grade.image_id == image_id, Grade.user_id == user.id))
     if row is None:

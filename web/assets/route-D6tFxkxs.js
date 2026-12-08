@@ -1,1 +1,0 @@
-import{w as e}from"./index-CAils4--.js";var t=e;export{t as component};

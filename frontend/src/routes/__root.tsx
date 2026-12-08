@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 
+import { SiteFooter } from "@/components/SiteFooter";
 import { onAuthChange } from "@/lib/api-client";
 import appCss from "../styles.css?url";
 
@@ -81,12 +82,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { title: "AI Assisted Workflow for Retina Diseases — Clinical Retinopathy Preview" },
       {
         name: "description",
-        content: "Clinical preview for an IDRiD fundus grading workbench, currently using synthetic sample images and blinded sample AI scores.",
+        content:
+          "Grade colour fundus photographs on the 5-stage ICDR scale and compare your grade with a blinded AI score (SwinV2-Tiny, IDRiD photos).",
       },
       { property: "og:title", content: "AI Assisted Workflow for Retina Diseases" },
       {
         property: "og:description",
-        content: "IDRiD diabetic retinopathy workbench preview with synthetic sample cases, a fundus viewer, and clinician-vs-AI agreement metrics.",
+        content:
+          "IDRiD diabetic retinopathy grading workbench: fundus viewer, blinded AI comparison and clinician-vs-AI agreement metrics.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -138,8 +141,13 @@ function RootComponent() {
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <div className="flex min-h-screen flex-col">
+        <div className="flex-1">
+          {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+          <Outlet />
+        </div>
+        <SiteFooter />
+      </div>
     </QueryClientProvider>
   );
 }

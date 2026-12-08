@@ -109,13 +109,15 @@ export async function signInWithGoogle(credential: string): Promise<SessionUser>
 export interface AuthConfig {
   googleClientId: string | null;
   passwordSignup: boolean;
+  /** Version of the model the server runs (run name @ weights hash); null if unknown. */
+  modelVersion?: string | null;
 }
 
 export async function fetchAuthConfig(): Promise<AuthConfig> {
   try {
     return await apiFetch<AuthConfig>("/config");
   } catch {
-    return { googleClientId: null, passwordSignup: false };
+    return { googleClientId: null, passwordSignup: false, modelVersion: null };
   }
 }
 
