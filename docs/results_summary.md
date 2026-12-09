@@ -1,6 +1,6 @@
 # SwinV2-tiny DR Grading — Results Summary (2026-12-05, clean-split and 512 px results added 2026-12-06, paper recipe 2026-12-07)
 
-Summary of the first training/evaluation cycle on the `gpu-swin-training` branch: dataset audit, smoke test,
+Summary of the training/evaluation cycles (developed on the `gpu-swin-training` branch, now in `main`): dataset audit, smoke test,
 two full training runs (unweighted vs `sqrt`-weighted cross-entropy), evaluation with bootstrap confidence
 intervals, and a side-by-side comparison with the reference paper:
 
@@ -9,8 +9,9 @@ intervals, and a side-by-side comparison with the reference paper:
 
 **Headline findings**
 
-1. On the paper's own metrics, our SwinV2-tiny run reproduces the paper: macro F1 0.709 vs 0.702, macro AUROC
-   0.923 vs 0.920, balanced accuracy 69.4% vs the paper's "top-1 accuracy" 69.6%.
+1. Run 1 (a reduced recipe: 30k training files, 15 epochs, not a reproduction) lands close to the published
+   numbers on the paper's metrics: macro F1 0.709 vs 0.702, macro AUROC 0.923 vs 0.920, balanced accuracy 69.4%
+   vs the published "top-1 accuracy" 69.6%. The full reproduction with the exact recipe is §13.
 2. The paper's "top-1 accuracy" is most likely **balanced (macro-averaged) accuracy**, not standard accuracy
    (our standard accuracy is 78.7%). See [§6.2](#62-metric-definition-check).
 3. The EAM dataset contains **51,318 offline-augmented copies (36% of files)** whose augmentation *type* differs
@@ -34,14 +35,14 @@ intervals, and a side-by-side comparison with the reference paper:
    of 256 px improves every EAM test metric with paired CIs excluding 0: QWK 0.785 → 0.808, kappa +3.9 points,
    balanced accuracy +2.4, referable sensitivity 0.751 → 0.813. IDRiD QWK 0.778 → 0.815. The gain is in Moderate
    NPDR (recall 0.68 → 0.76), not in Mild NPDR (0.10 → 0.11). New selection by val QWK: **A at 512 px**
-   (a deviation from the paper's 256 px, reported next to the 256 px baseline). It also beats B on test kappa
+   (the paper does not state its input resolution; the 256 px runs are reported next to it). It also beats B on test kappa
    (+7 points) and matches B's test balanced accuracy, although B keeps a 3.9-point balanced-accuracy edge on val.
 10. **Training longer does not help ([§12](#12-run-a-at-512-px-for-30-epochs-2026-12-06)).** 30 epochs at 512 px
     reach the same val QWK as 15 (−0.002 [−0.014, +0.009]) while validation CE rises from epoch 13 on
     (overfitting). It shifts the operating point towards minority recall (balanced accuracy +4 points on val) at
     the cost of kappa and referable sensitivity, and is worse on IDRiD (QWK 0.815 → 0.780, referable sensitivity
     0.898 → 0.789). By the pre-registered rule **15 epochs stays**; the paper's 100 epochs is not justified here.
-11. **The paper's exact recipe reproduces its number, and the number is the shortcut
+11. **The paper's exact recipe reproduces its number; on original photos and on IDRiD it scores lower
     ([§13](#13-paper-recipe-100-epochs-2026-12-07)).** Full provided train folder, 100 epochs, no deviations: best
     val balanced accuracy **70.9%** (epoch 4; paper 69.6%), or 67.9% at the best-standard-accuracy epoch (91);
     both within 2 points. The same checkpoint scores 59.8% on the provided test folder, 56–57% on original
@@ -326,8 +327,8 @@ clean val split only, then evaluate once on test and IDRiD. Question: can A reac
 **2. Run A at 512 px instead of 256 px (~2 h) — done, §11.** The largest expected gain. Mild NPDR is the bottleneck (recall
 0.10–0.19) and is defined by microaneurysms, a few pixels wide in a 600 px photo and largely lost at 256 px.
 The SwinV2 checkpoint accepts 384 and 512 px inputs (checked; ~2.5× slower per batch at 512). Implemented as
-`--image-size`; a deviation from the paper's 256 px setup, reported next to the 256 px baseline, not instead
-of it. Everything else stays as in run A, so resolution is the only change.
+`--image-size`. The paper does not state its input resolution (only "resize, center crop, normalization";
+the checkpoint is pre-trained at 256 px), so the 256 px runs are reported next to 512 px, not replaced by it. Everything else stays as in run A, so resolution is the only change.
 
 **3. Is the model under-trained? Run A at 512 px for 30 epochs (~5.5 h) — done, §12: no.** Originally
 planned at 256 px (~1.5 h); moved to 512 px because 512 px is now the selected configuration (§11), so the
@@ -567,8 +568,8 @@ referable AUROC 0.973 → 0.977; ECE after scaling 0.221 → 0.161. Recall grade
    slower per epoch (654 s vs 156 s). Single-image inference p50 was 10.8 ms on the RTX 4090 (256 px model:
    14.7 ms in its own evaluation run); at batch size 1 the GPU is not saturated, so this is not a throughput
    comparison.
-4. **Selection.** By the pre-registered rule (best val QWK), A at 512 px replaces A at 256 px. It is a
-   deviation from the paper's 256 px input and is reported next to the 256 px baseline, not instead of it.
+4. **Selection.** By the pre-registered rule (best val QWK), A at 512 px replaces A at 256 px. The 256 px
+   runs are reported next to it, not replaced by it (the paper does not state an input resolution).
 
 ## 12. Run A at 512 px for 30 epochs (2026-12-06)
 
@@ -691,10 +692,11 @@ scored on the clean test split, a different set. IDRiD is the only cohort common
 1. **Reproduction succeeded.** With the paper's data, recipe and metric (balanced accuracy), we land within
    ±2 pp of 69.61% under either selection rule (70.9% / 67.9%). Our pipeline is not the reason the clean-split
    numbers are lower.
-2. **The paper's number is a validation-set artefact.** The same checkpoint drops 11 points from val to the
+2. **The published number holds on the provided validation folder, which contains the augmented copies.** The
+   same checkpoint drops 11 points from val to the
    provided test folder (70.8% → 59.8%) and 14 points to the original photos of val (56.7%). Val and test agree
-   only on originals. The headline 69.6% is carried by the augmented copies (36% of files) and by selecting the
-   best of 100 noisy epochs on the reporting set.
+   only on originals. This is a property of the public dataset version (offline-augmented copies, 36% of files,
+   whose augmentation type differs by grade and folder), not of the benchmark's method.
 3. **The 100-epoch schedule adds nothing.** The best checkpoint is from the warm-up (epoch 4, LR at 40% of
    peak). Afterwards the model memorises the 115k training files and every EAM val metric is flat or slightly
    lower; this matches the 30-epoch result on the clean split (§12).
@@ -720,7 +722,7 @@ even on originals. Epoch-91/100 weights were not saved, so the best-accuracy epo
 |---|---|
 | Checkpoints | `models/swinv2_dr_ce` (leaky split, selected), `models/swinv2_dr_ce_sqrt`; clean split: `models/clean_v1_A_ce`, `models/clean_v1_B_ce_sqrt`, `models/clean_v1_C_focal_sqrt`, `models/clean_v1_A_ce_512` (selected, epoch 11 of an interrupted 15-epoch run), `models/clean_v1_A_ce_512_e30` (30 epochs, not selected); paper recipe: `models/paper_recipe_e100` (epoch 4 of 100; `paper_match_summary.json`, `shortcut_test.json/.png`, `eval_summary.json`) |
 | Evaluation summary | `models/swinv2_dr_ce/eval_summary.json`, `calibration.json`, confusion/reliability PNGs |
-| Logs | `models/run1_ce.log`, `models/run2_ce_sqrt.log`, `models/eval_ce.log`; `models/clean_{A_ce,B_ce_sqrt,C_focal_sqrt}.log`, `models/clean_eval_*.log` |
+| Logs | `models/logs/` (`run1_ce.log`, `run2_ce_sqrt.log`, `eval_ce.log`, `clean_{A_ce,B_ce_sqrt,C_focal_sqrt}.log`, `clean_eval_*.log`, `paper_recipe_e100*.log`) |
 | Paired comparison | `models/clean_v1_comparison/paired.json` (loss options), `models/clean_v1_resolution/paired.json` (A, B, A 512 px 15 and 30 epochs) (`scripts/compare_runs.py`) |
 | Decision rules | `models/clean_v1_decision/decision_rules.json` (`scripts/tune_decision.py`) |
 | W&B project `dr-grading-swinv2` | runs `ce-unweighted` (u1h21b9m), `ce-sqrt-weights` (ky6acpyp), `ce-unweighted-eval` (becfqzw1) |

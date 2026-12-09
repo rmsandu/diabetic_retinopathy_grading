@@ -6,7 +6,7 @@ cannot drift from the results:
   models/<run>/eval_summary.json     metrics, 95% bootstrap CIs, confusion matrices (EAM test, IDRiD)
   models/<run>/calibration.json      temperature and the "uncertain" thresholds the server uses
   models/<run>/training_config.json  backbone, resolution, optimiser settings
-  models/<run log>.log               per-epoch train/val loss and val metrics
+  models/logs/<run>.log              per-epoch train/val loss and val metrics
   data/splits/eam_clean_v1_summary.json   images per split and grade
 
 and, optionally, a workbench database with the served model's scores of the IDRiD photos and their
@@ -191,7 +191,7 @@ def build(run_dir: Path, log: Path, split_summary: Path, database_url: str | Non
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run-dir", type=Path, default=REPO / "models/clean_v1_A_ce_512")
-    ap.add_argument("--log", type=Path, default=REPO / "models/clean_A_ce_512.log")
+    ap.add_argument("--log", type=Path, default=REPO / "models/logs/clean_A_ce_512.log")
     ap.add_argument("--split-summary", type=Path, default=REPO / "data/splits/eam_clean_v1_summary.json")
     ap.add_argument("--database-url", default="sqlite:////tmp/dr_check.db",
                     help="workbench DB with the served model's IDRiD scores and labels; '' to skip")

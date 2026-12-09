@@ -470,3 +470,19 @@ python3 scripts/log_prompt.py \
 - **Modified:** Also dropped the check marks of steps 3 and 4 in the sidebar stepper (they reflected only the selected photo, the same misleading signal). Saved modifications became a closed-by-default disclosure so they no longer lengthen the column.
 - **Discarded:** Moving the AI card above the form or into a modal: the form-then-AI order keeps the blinding readable, and collapsing achieves the one-panel view without reordering steps.
 - **Notes:** vitest 37 passed (3 new: no check mark, toggle, auto-collapse); tsc clean; headless Chromium against the local stack: after submit the AI card is fully in view at 1440×900 (top 186 px, bottom 537 px) and 390×844, no page errors. web/ rebuilt with npx.
+
+### Entry 052 — 2026-12-08T17:30:00+01:00 (merged into main 9 Dec from PR #12)
+- **Phase:** Presentation (model card, latency, cost)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `start preparing the presentation for tomorrow (slides) ... prepare a list of WHYs ... write a proper documentation on the model i used, where did i get it from, how i fine-tuned, how long it took. compute the latency, computational cost, the cloud costs as well.` / `use the color scheme from the UI, but keep the background slides white and compatible with google slides`
+- **Adopted:** docs/model_card.md (base checkpoint, data, recipe vs benchmark, training duration from logs: A-512 13.4 epochs x 654 s = 2.4 GPU-h, best epoch 11 at 2.0 h; all runs 17.6 GPU-h; results with CIs; latency; serving cost; limitations). scripts/bench_latency.py (CPU/MPS/CUDA p50/p95, random weights, 256 and 512 px). Measured in the cloud workspace (Xeon, 4 vCPU, fp32, batch 1): 27.58M params, 47.4 GFLOPs at 512 px (11.9 at 256), p50 431/268/150 ms at 1/2/4 threads. Cloud cost estimate from Google list prices (8 Dec 2026): about USD 10/month for the demo, mostly Cloud SQL db-f1-micro. Deck (pptx, white slides, UI teal/navy palette, QR-code citations) and WHYs list in the project's presentation folder.
+- **Modified:** Results figures redrawn with neutral titles for the talk; existing analysis figures whose titles compared against the published number were not reused on slides.
+- **Discarded:** M5 MacBook latency (not reachable from the cloud workspace; run scripts/bench_latency.py on the Mac). Zurich-specific Cloud SQL prices (not listed on the pricing page; default-region prices used and labelled).
+
+### Entry 053 — 2026-12-09T22:40:00+01:00
+- **Phase:** Portfolio clean-up (after the 9 Dec interview)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `tidy up the repo and add the readme`
+- **Adopted:** README.md (what it is, results at a fixed operating point with QWK CIs, why the EAM data was re-split, all runs table, workbench architecture, local Docker / Cloud Run / training / test commands, layout, docs index, limitations). Model card and latency benchmark from PR #12 brought into main (docs/model_card.md, scripts/bench_latency.py). Run logs moved from models/*.log to models/logs/ (build_model_card.py default and results_summary.md paths updated). Smoke-test outputs (models/swinv2_dr_smoke, smoke logs) removed: the guide regenerates them in two minutes.
+- **Modified:** Wording on input resolution: the paper never states one (only "resize, center crop, normalization"), so "deviation from the paper's 256 px" in results_summary.md and the model card became "not stated; 256 and 512 px both reported". Run 1 is described as a reduced recipe, not a reproduction. Findings about the augmented copies are framed as a property of the public dataset version, not of the benchmark's method.
+- **Discarded:** Removing the unused streamlit and plotly dependencies: uv.lock could not be regenerated from the cloud workspace (PyTorch index blocked), and a pyproject change without a matching lock would break `uv sync --locked`. Deleting old branches and closing PRs #1/#3: left to the owner.
