@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 
-/** The numbered badge of a workflow step: filled when current, a check when done. */
+/**
+ * The numbered badge of a workflow step: filled when current. A done step keeps its number and
+ * gets a small check in the corner, so the numbering stays readable.
+ */
 export function StepBadge({
   step,
   state = "todo",
@@ -12,15 +15,19 @@ export function StepBadge({
   return (
     <span
       aria-hidden="true"
-      className={`flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 font-mono text-xs font-bold ${
-        state === "done"
-          ? "bg-grade-0 text-grade-foreground"
-          : state === "current"
-            ? "bg-primary text-primary-foreground"
-            : "bg-secondary text-secondary-foreground"
+      data-state={state}
+      className={`relative flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full px-1 font-mono text-xs font-bold ${
+        state === "todo"
+          ? "bg-secondary text-secondary-foreground"
+          : "bg-primary text-primary-foreground"
       }`}
     >
-      {state === "done" ? <Check className="h-3.5 w-3.5" /> : step}
+      {step}
+      {state === "done" && (
+        <span className="absolute -right-1.5 -top-1.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-grade-0 ring-2 ring-card">
+          <Check className="h-2.5 w-2.5 text-grade-foreground" strokeWidth={3.5} />
+        </span>
+      )}
     </span>
   );
 }
@@ -51,6 +58,7 @@ export function StepHeading({
         >
           <span className="sr-only">Step {step}: </span>
           {title}
+          {state === "done" && <span className="sr-only"> (done)</span>}
         </Heading>
         {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
       </div>

@@ -461,3 +461,12 @@ python3 scripts/log_prompt.py \
 - **Modified:** Instead of hard-coding the project id in gcp_deploy.sh, one file for all deploy settings, so the OAuth client and the e-mail allow-list stay out of git and need no exports (exported ADMIN_EMAILS etc. also broke local pytest).
 - **Discarded:** Hard-coding retina-prototype in the script: it would commit a project-specific value and still leave the other variables to export.
 - **Notes:** .gcloudignore whitelists the uploaded files, so deploy.env is never sent to Cloud Build. Checked: the sample file loads (inline comments, empty values), the gcloud fallback works from any directory, bash -n passes on all scripts.
+
+### Entry 051 — 2026-12-08T18:56:06+01:00
+- **Phase:** Phase 3 - UI (grading layout)
+- **Tool / Model:** Claude Code (Claude Opus 5.5)
+- **Prompt:** `start a new branch and PR to fix the UI AI's score. now the AI score is at the bottom of the page and the user has to scroll way too long. ideally we should see everything in one panel. maybe automatically collapse the menu for the grade photo once the user confirms the scoring. remove the checkmark from "grade the photo" headline as its misleading. the menu should be collapsible on and off by the user as well`
+- **Adopted:** The step 3 grading form is collapsible with a Hide form / Edit grade (Show form) toggle (aria-expanded). It closes itself after submit and the page scrolls to the grade panel, so the saved-grade summary and the AI result (step 4) appear beside the photo on desktop and together on mobile. Per photo: open while ungraded, closed with a one-line summary (grade, referral, quality, time) once graded; the user's toggle is remembered per photo for the session. Step 3 heading always shows its number, no check mark. A done step (step 1 once details are saved) keeps its number with a small check in the corner.
+- **Modified:** Also dropped the check marks of steps 3 and 4 in the sidebar stepper (they reflected only the selected photo, the same misleading signal). Saved modifications became a closed-by-default disclosure so they no longer lengthen the column.
+- **Discarded:** Moving the AI card above the form or into a modal: the form-then-AI order keeps the blinding readable, and collapsing achieves the one-panel view without reordering steps.
+- **Notes:** vitest 37 passed (3 new: no check mark, toggle, auto-collapse); tsc clean; headless Chromium against the local stack: after submit the AI card is fully in view at 1440×900 (top 186 px, bottom 537 px) and 390×844, no page errors. web/ rebuilt with npx.

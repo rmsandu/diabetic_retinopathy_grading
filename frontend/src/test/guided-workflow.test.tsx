@@ -119,3 +119,22 @@ describe("model page data and charts", () => {
     expect(CITATIONS.find((c) => c.id === "swinv2")!.text).toContain("Swin Transformer V2");
   });
 });
+
+describe("step numbers", () => {
+  it("keeps the number of a done step and adds a small check", () => {
+    render(
+      <ClinicianProfileCard
+        compact
+        savedName="Dr. Sandu"
+        savedDoctorId="DR-001"
+        saved
+        email="doc@example.org"
+        onSave={vi.fn()}
+      />,
+    );
+    const heading = screen.getByRole("heading", { name: /Step 1: Your details \(done\)/ });
+    const badge = heading.closest("div")!.parentElement!.querySelector("[data-state='done']")!;
+    expect(badge).toHaveTextContent("1");
+    expect(badge.querySelector("svg")).not.toBeNull();
+  });
+});
