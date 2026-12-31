@@ -237,6 +237,7 @@ tests/          pytest suite (tiny random-weights model for CI)
 | [`docs/data_overview.md`](docs/data_overview.md) | EAM and IDRiD audit with figures |
 | [`docs/clean_split_plan.md`](docs/clean_split_plan.md) | How and why the leakage-free split was built |
 | [`docs/noise_failure_mode.md`](docs/noise_failure_mode.md) | Noise, blur and darkness robustness; why the quality gate exists |
+| [`docs/explainability.md`](docs/explainability.md) | Occlusion heatmaps and the checks on them (future work) |
 | [`docs/gpu_training_guide.md`](docs/gpu_training_guide.md) | Training on the RTX 4090 (WSL2), W&B, resuming |
 | [`docs/local_stack_guide.md`](docs/local_stack_guide.md) | Running the full stack locally |
 | [`docs/serving_guide.md`](docs/serving_guide.md) | Google Cloud deployment, step by step |
@@ -252,8 +253,9 @@ tests/          pytest suite (tiny random-weights model for CI)
 - **Label noise.** Single graders per source dataset; 284 near-identical EAM photo pairs carry different
   grades, and IDRiD has 6 byte-identical pairs, 3 with different grades.
 - **Out-of-distribution input** is caught by a rule-based quality gate, not by the model itself.
-- **Saliency maps** (Grad-CAM, occlusion) were prototyped on a separate branch (PR #3) but are not
-  validated against lesion masks, so they are not shown to clinicians.
+- **Saliency maps:** occlusion heatmaps are implemented ([`docs/explainability.md`](docs/explainability.md))
+  but not yet run on the published weights or checked against lesion masks, so they are not shown to
+  clinicians.
 - **Not validated in a clinical workflow**: no prospective study, no reader study, synthetic demographics
   in the demo data.
 

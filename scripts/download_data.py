@@ -40,19 +40,19 @@ def _stream_download(url: str, dest: Path) -> None:
         print()
 
 
-def get_idrid_zip_url() -> tuple[str, str, str | None]:
-    """Query Zenodo for the IDRiD 'B. Disease Grading.zip' (download URL, file name, expected MD5)."""
+def get_idrid_zip_url(name_fragment: str = "disease grading") -> tuple[str, str, str | None]:
+    """Query Zenodo for an IDRiD zip, by default 'B. Disease Grading.zip' (URL, file name, MD5)."""
     resp = requests.get(ZENODO_IDRID_API, timeout=30)
     resp.raise_for_status()
     files = resp.json().get("files", [])
     for entry in files:
         key = str(entry.get("key", ""))
-        if "disease grading" in key.lower() and key.lower().endswith(".zip"):
+        if name_fragment in key.lower() and key.lower().endswith(".zip"):
             checksum = str(entry.get("checksum", ""))
             md5 = checksum.split(":", 1)[1] if checksum.startswith("md5:") else None
             return entry["links"]["self"], key, md5
     raise RuntimeError(
-        f"Could not find Disease Grading zip in Zenodo record 17219542. Files: {[f.get('key') for f in files]}"
+        f"Could not find a '{name_fragment}' zip in Zenodo record 17219542. Files: {[f.get('key') for f in files]}"
     )
 
 
@@ -170,6 +170,29 @@ def download_idrid(data_dir: Path, force: bool = False) -> list[dict]:
     return records
 
 
+def download_idrid_segmentation(data_dir: Path, force: bool = False) -> Path:
+    """Download IDRiD 'A. Segmentation.zip' (81 images with expert lesion masks) into data/idrid_seg.
+
+    Used only to check saliency heatmaps against lesions (scripts/explain_heatmaps.py).
+    """
+    seg_dir = data_dir / "idrid_seg"
+    if not force and any(seg_dir.rglob("*_MA.tif")):
+        print(f"IDRiD segmentation already present at {seg_dir}.")
+        return seg_dir
+    url, filename, expected_md5 = get_idrid_zip_url("segmentation")
+    zip_path = seg_dir / filename.replace(" ", "_")
+    if force or not zip_path.exists():
+        print(f"Fetching {filename} from Zenodo...")
+        _stream_download(url, zip_path)
+    verify_md5(zip_path, expected_md5)
+    print(f"MD5 verified: {expected_md5}")
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(seg_dir)
+    n_ma = sum(1 for _ in seg_dir.rglob("*_MA.tif"))
+    print(f"Extracted into {seg_dir} ({n_ma} microaneurysm masks; expected 81).")
+    return seg_dir
+
+
 def discover_eam_splits(eam_root: Path) -> dict[str, Path]:
     """Locate train/val/test directories (each containing 0..4 class folders) under eam_root."""
     if not eam_root.exists():
@@ -262,7 +285,7 @@ def download_eam(data_dir: Path, force: bool = False, verify_images: bool = Fals
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Download EAM and IDRiD retinal datasets.")
-    parser.add_argument("--dataset", choices=["idrid", "eam", "all"], default="all")
+    parser.add_argument("--dataset", choices=["idrid", "idrid-seg", "eam", "all"], default="all")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--verify-images", action="store_true")
@@ -270,6 +293,8 @@ def main() -> None:
 
     if args.dataset in ("idrid", "all"):
         download_idrid(args.data_dir, force=args.force)
+    if args.dataset == "idrid-seg":
+        download_idrid_segmentation(args.data_dir, force=args.force)
     if args.dataset in ("eam", "all"):
         download_eam(args.data_dir, force=args.force, verify_images=args.verify_images)
 
