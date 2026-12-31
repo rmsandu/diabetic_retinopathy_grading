@@ -1,10 +1,10 @@
-"""Occlusion heatmaps for a fine-tuned SwinV2 DR grader, with checks on the maps.
+"""Grad-CAM and occlusion heatmaps for a fine-tuned SwinV2 DR grader, with checks on the maps.
 
 Future work: not yet run on the published weights (see docs/explainability.md).
 
 Examples (run from the repo root):
 
-  # 12 IDRiD example cases
+  # 12 IDRiD example cases: Grad-CAM at stages 4 and 3, and occlusion
   python -m scripts.explain_heatmaps --model-dir models/clean_v1_A_ce_512 \
       --idrid-dir data/idrid --out-dir reports/heatmaps/A512_cases
 
@@ -35,6 +35,7 @@ from PIL import Image
 from src.constants import ICDR_LABELS
 from src.explain import (
     explain_image,
+    grad_cam,
     lesion_stats,
     load_classifier,
     occlusion_map,
@@ -45,6 +46,7 @@ from src.explain import (
     rank_correlation,
     rim_stats,
     target_label,
+    upsample,
 )
 
 # IDRiD example cases picked for A-512 on 6 Dec (dr-results/example_cases_A512_idrid.json).
@@ -60,7 +62,11 @@ LESION_CODES = {"MA": "microaneurysms", "HE": "haemorrhages", "EX": "hard exudat
 OPTIC_DISC_CODE = "OD"
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 
-METHOD_TITLES = {"occlusion": "Occlusion"}
+METHOD_TITLES = {
+    "gradcam_s4": "Grad-CAM, stage 4 (16x16)",
+    "gradcam_s3": "Grad-CAM, stage 3 (32x32)",
+    "occlusion": "Occlusion",
+}
 
 
 def _case_items_from_idrid(idrid_dir: Path, cases: list[str]) -> list[dict]:
@@ -177,10 +183,13 @@ def main() -> None:
                      help="Extracted IDRiD 'A. Segmentation' folder: compare maps with lesion masks")
     p.add_argument("--target", default="pred",
                    help="'pred' (predicted grade), 'referable' (grade >= 2 vs < 2) or a grade 0-4")
+    p.add_argument("--stages", type=int, nargs="*", default=[4, 3],
+                   help="SwinV2 stages for Grad-CAM; pass --stages alone for none")
+    p.add_argument("--no-occlusion", action="store_true", help="Grad-CAM only (much faster)")
     p.add_argument("--occlusion-patch", type=int, default=64)
     p.add_argument("--occlusion-stride", type=int, default=32)
     p.add_argument("--randomisation-check", action="store_true",
-                   help="re-run occlusion with stage 4 + classifier re-initialised; "
+                   help="re-run every map with stage 4 + classifier re-initialised; "
                    "report rank corr.")
     p.add_argument("--rim-fraction", type=float, default=0.1)
     p.add_argument("--lesion-tolerance", type=int, default=8,
@@ -189,6 +198,8 @@ def main() -> None:
     p.add_argument("--out-dir", type=Path, default=Path("reports/heatmaps"))
     p.add_argument("--no-panels", action="store_true", help="skip per-image PNGs (metrics only)")
     args = p.parse_args()
+    if not args.stages and args.no_occlusion:
+        p.error("nothing to compute: give Grad-CAM --stages or drop --no-occlusion")
 
     target = args.target if args.target in ("pred", "referable") else int(args.target)
     device = pick_device(args.device)
@@ -211,6 +222,7 @@ def main() -> None:
     for i, item in enumerate(items, 1):
         img = Image.open(item["path"]).convert("RGB")
         ex = explain_image(model, processor, img, device, temperature, target,
+                           stages=tuple(args.stages), occlusion=not args.no_occlusion,
                            occlusion_patch=args.occlusion_patch,
                            occlusion_stride=args.occlusion_stride)
         side = ex.square_rgb.shape[0]
@@ -239,9 +251,16 @@ def main() -> None:
 
         if rand_model is not None:
             pv = preprocess(processor, img, device)
-            heat_r, _ = occlusion_map(rand_model, pv, ex.target, temperature,
-                                      patch=args.occlusion_patch, stride=args.occlusion_stride)
-            row["occlusion.randomised_rank_corr"] = rank_correlation(ex.maps["occlusion"], heat_r)
+            for stage in args.stages:
+                cam_r, _ = grad_cam(rand_model, pv, ex.target, stage)
+                row[f"gradcam_s{stage}.randomised_rank_corr"] = rank_correlation(
+                    ex.maps[f"gradcam_s{stage}"], upsample(cam_r, (side, side)))
+            if "occlusion" in ex.maps:
+                heat_r, _ = occlusion_map(rand_model, pv, ex.target, temperature,
+                                          patch=args.occlusion_patch,
+                                          stride=args.occlusion_stride)
+                row["occlusion.randomised_rank_corr"] = rank_correlation(
+                    ex.maps["occlusion"], heat_r)
 
         methods = list(ex.maps)
         if not args.no_panels:
@@ -250,7 +269,7 @@ def main() -> None:
             sheet.append((item, ex))
         rows.append(row)
         print(f"  [{i}/{len(items)}] {item['name']}: pred {pred} ({ex.probs[pred]:.0%}), "
-              f"rim enrichment {row.get('occlusion.rim_enrichment', float('nan')):.2f}"
+              f"rim enrichment {row.get(f'{next(iter(ex.maps))}.rim_enrichment', float('nan')):.2f}"
               f"  ({time.time() - t0:.0f}s)")
 
     if sheet and not args.no_panels:
@@ -274,8 +293,10 @@ def main() -> None:
     (args.out_dir / "heatmap_summary.json").write_text(json.dumps(summary, indent=2))
     print(f"\nWrote {args.out_dir}/heatmap_metrics.csv, heatmap_summary.json"
           + ("" if args.no_panels else ", panels/, contact_sheet.png"))
-    for k in ("occlusion.rim_enrichment", "occlusion.any_lesion.enrichment",
-              "occlusion.any_lesion.pointing_hit", "occlusion.randomised_rank_corr"):
+    keys_to_print = [f"{m}.{k}" for m in METHOD_TITLES for k in (
+        "rim_enrichment", "any_lesion.enrichment", "any_lesion.pointing_hit",
+        "randomised_rank_corr")]
+    for k in keys_to_print:
         if k in summary["means"]:
             print(f"  {k}: mean {summary['means'][k]['mean']:.3f} (n={summary['means'][k]['n']})")
 

@@ -1,14 +1,16 @@
-"""Occlusion heatmaps for the SwinV2 DR grader, and checks on the maps.
+"""Saliency heatmaps for the SwinV2 DR grader: Grad-CAM, occlusion, and checks on the maps.
 
 Status: future work. Tested on a randomly initialised SwinV2 only; not yet run on the published
 weights, and not shown in the workbench. See docs/explainability.md.
 
-Why occlusion
--------------
-* It is model-agnostic: grey out a patch, see how much the target probability drops. It needs
-  no gradients and no knowledge of the network's layers, so it reads the same for any model.
-* It is slow (one forward pass per patch position), so it suits offline figures and checks.
-* Grad-CAM, the fast gradient-based alternative, lives on the `heatmaps-gradcam` branch.
+Why these two methods
+---------------------
+* Grad-CAM works on any layer that keeps a spatial token grid. SwinV2 has no CLS token: the
+  classifier averages the final 16x16 token grid (at 512 px input), so the last block of a stage
+  is a natural Grad-CAM layer once its (B, H*W, C) tokens are reshaped to (B, C, H, W).
+  Stage 4 gives a 16x16 map (one cell = 32x32 input pixels), stage 3 a 32x32 map (16x16 px).
+* Occlusion is model-agnostic: grey out a patch, see how much the target probability drops.
+  It is slower but does not depend on gradients, so it is a useful cross-check of Grad-CAM.
 * Attention rollout is not used: Swin attends inside shifted local windows and has no CLS
   token, so ViT-style rollout has no single query to roll out from.
 
@@ -21,7 +23,10 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from math import isqrt
 from pathlib import Path
 
 import numpy as np
@@ -71,6 +76,22 @@ def preprocess(processor, image: Image.Image, device: torch.device) -> torch.Ten
     return pv.to(device)
 
 
+def target_score(logits: torch.Tensor, target: Target) -> torch.Tensor:
+    """Scalar score per image whose gradient defines the Grad-CAM map.
+
+    "referable" uses the log-odds log P(grade >= 2) - log P(grade < 2), so the map answers
+    "what pushes this eye towards referral", which is meaningful even when the prediction is No DR.
+    """
+    if target == "referable":
+        k = REFERABLE_DR_THRESHOLD
+        return torch.logsumexp(logits[:, k:], dim=1) - torch.logsumexp(logits[:, :k], dim=1)
+    if target == "pred":
+        idx = logits.argmax(dim=1)
+    else:
+        idx = torch.full((logits.shape[0],), int(target), device=logits.device, dtype=torch.long)
+    return logits.gather(1, idx[:, None]).squeeze(1)
+
+
 def target_probability(
     logits: torch.Tensor, target: Target, temperature: float = 1.0
 ) -> torch.Tensor:
@@ -106,6 +127,65 @@ def _normalise(m: np.ndarray) -> np.ndarray:
     m = m - m.min()
     peak = m.max()
     return m / peak if peak > 0 else m
+
+
+# --------------------------------------------------------------------------------------------
+# Grad-CAM
+# --------------------------------------------------------------------------------------------
+
+
+def stage_module(model, stage: int) -> torch.nn.Module:
+    """Last transformer block of a SwinV2 stage (1-4). Its output is (B, H*W, C) tokens."""
+    backbone = getattr(model, "swinv2", None) or getattr(model, "swin", None)
+    if backbone is None:
+        raise ValueError(f"Expected a Swin/SwinV2 classifier, got {type(model).__name__}")
+    layers = backbone.encoder.layers
+    if not 1 <= stage <= len(layers):
+        raise ValueError(f"stage must be in 1..{len(layers)}, got {stage}")
+    return layers[stage - 1].blocks[-1]
+
+
+def tokens_to_grid(tokens: torch.Tensor) -> torch.Tensor:
+    """(B, H*W, C) row-major tokens -> (B, C, H, W). Assumes a square grid (square input)."""
+    b, n, c = tokens.shape
+    side = isqrt(n)
+    if side * side != n:
+        raise ValueError(f"token count {n} is not a square grid")
+    return tokens.reshape(b, side, side, c).permute(0, 3, 1, 2)
+
+
+@contextmanager
+def _capture_output(module: torch.nn.Module) -> Iterator[dict]:
+    store: dict = {}
+
+    def hook(_mod, _inp, out):
+        store["act"] = out[0] if isinstance(out, tuple) else out
+
+    handle = module.register_forward_hook(hook)
+    try:
+        yield store
+    finally:
+        handle.remove()
+
+
+def grad_cam(
+    model, pixel_values: torch.Tensor, target: Target = "pred", stage: int = 4
+) -> tuple[np.ndarray, torch.Tensor]:
+    """Grad-CAM at one SwinV2 stage. Returns (map in [0, 1] at token resolution, logits).
+
+    Uses torch.autograd.grad on the captured activation, so no parameter .grad is touched.
+    """
+    model.eval()
+    with torch.enable_grad(), _capture_output(stage_module(model, stage)) as store:
+        logits = model(pixel_values=pixel_values).logits
+        score = target_score(logits, target).sum()
+        act = store["act"]
+        (grads,) = torch.autograd.grad(score, act)
+    a = tokens_to_grid(act.detach())  # (1, C, h, w)
+    g = tokens_to_grid(grads.detach())
+    weights = g.mean(dim=(2, 3), keepdim=True)
+    cam = F.relu((weights * a).sum(dim=1))[0]
+    return _normalise(cam.float().cpu().numpy()), logits.detach()
 
 
 # --------------------------------------------------------------------------------------------
@@ -205,7 +285,7 @@ def lesion_stats(
     * mass_frac: share of heatmap mass (inside the fundus) that falls on lesion pixels.
     * enrichment: mass_frac / lesion area fraction (1 = no better than spreading evenly).
     * pointing_hit: the map's peak lands on a lesion, after dilating lesions by tolerance_px
-      (maps are coarse: one occlusion patch is 64 px at 512 input).
+      (maps are coarse: one stage-4 cell is 32 px and one occlusion patch 64 px at 512 input).
     """
     lesions = lesions.astype(bool)
     region = fundus.astype(bool) if fundus is not None else np.ones_like(lesions)
@@ -307,20 +387,26 @@ def explain_image(
     device: torch.device,
     temperature: float = 1.0,
     target: Target = "pred",
+    stages: tuple[int, ...] = (4, 3),
+    occlusion: bool = True,
     occlusion_patch: int = 64,
     occlusion_stride: int = 32,
 ) -> Explanation:
+    """Grad-CAM at each stage in `stages` (key gradcam_s<stage>) and, if asked, occlusion."""
     image = image.convert("RGB")
     pv = preprocess(processor, image, device)
     side = pv.shape[-1]
     with torch.no_grad():
         logits = model(pixel_values=pv).logits
-    resolved = resolve_target(logits, target)
-    maps = {
-        "occlusion": occlusion_map(
+    resolved = resolve_target(logits, target)  # every map explains the same class
+    maps: dict[str, np.ndarray] = {}
+    for stage in stages:
+        cam, _ = grad_cam(model, pv, resolved, stage)
+        maps[f"gradcam_s{stage}"] = upsample(cam, (side, side))
+    if occlusion:
+        maps["occlusion"], _ = occlusion_map(
             model, pv, resolved, temperature, patch=occlusion_patch, stride=occlusion_stride
-        )[0]
-    }
+        )
     probs = torch.softmax(logits.float() / temperature, dim=1)[0].cpu().numpy()
     square = np.asarray(image.resize((side, side), Image.BICUBIC))
     return Explanation(image, square, probs, resolved, maps, fundus_mask(square))

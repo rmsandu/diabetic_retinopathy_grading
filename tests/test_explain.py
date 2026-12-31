@@ -38,6 +38,36 @@ def fake_fundus(w: int = 120, h: int = 90) -> Image.Image:
     return Image.fromarray(rgb)
 
 
+def test_tokens_to_grid_is_row_major():
+    t = torch.arange(2 * 4 * 3, dtype=torch.float32).reshape(1, 8, 3)[:, :4]  # (1, 4, 3)
+    g = explain.tokens_to_grid(t)
+    assert g.shape == (1, 3, 2, 2)
+    assert torch.equal(g[0, :, 0, 1], t[0, 1])  # token 1 = row 0, col 1
+    assert torch.equal(g[0, :, 1, 0], t[0, 2])
+
+
+def test_target_score_referable_is_log_odds():
+    logits = torch.tensor([[2.0, 1.0, 0.5, 0.0, -1.0]])
+    p = torch.softmax(logits, 1)[0]
+    expected = torch.log(p[2:].sum()) - torch.log(p[:2].sum())
+    assert torch.allclose(explain.target_score(logits, "referable"), expected[None], atol=1e-6)
+    assert explain.target_score(logits, "pred").item() == 2.0
+    assert explain.target_score(logits, 3).item() == 0.0
+
+
+@pytest.mark.parametrize("stage,grid", [(4, 2), (3, 4), (2, 8)])
+def test_grad_cam_shape_range_and_no_side_effects(tiny, stage, grid):
+    model, processor = tiny
+    pv = explain.preprocess(processor, fake_fundus(), torch.device("cpu"))
+    n_hooks = len(explain.stage_module(model, stage)._forward_hooks)
+    cam, logits = explain.grad_cam(model, pv, "referable", stage)
+    assert cam.shape == (grid, grid)
+    assert cam.min() >= 0 and cam.max() <= 1
+    assert logits.shape == (1, 5)
+    assert len(explain.stage_module(model, stage)._forward_hooks) == n_hooks  # hook removed
+    assert all(p.grad is None for p in model.parameters())  # no parameter grads accumulated
+
+
 def test_occlusion_map(tiny):
     model, processor = tiny
     pv = explain.preprocess(processor, fake_fundus(), torch.device("cpu"))
@@ -52,11 +82,12 @@ def test_occlusion_map(tiny):
 def test_explain_image_end_to_end(tiny):
     model, processor = tiny
     ex = explain.explain_image(model, processor, fake_fundus(), torch.device("cpu"),
-                               temperature=1.2, occlusion_patch=16, occlusion_stride=16)
-    assert set(ex.maps) == {"occlusion"}
+                               temperature=1.2, stages=(4, 3), occlusion_patch=16,
+                               occlusion_stride=16)
+    assert set(ex.maps) == {"gradcam_s4", "gradcam_s3", "occlusion"}
     assert isinstance(ex.target, int)  # "pred" resolved to a class
     assert np.isclose(ex.probs.sum(), 1.0)
-    rgb, heat = ex.display_map("occlusion", long_side=60)
+    rgb, heat = ex.display_map("gradcam_s4", long_side=60)
     assert rgb.shape[:2] == heat.shape == (45, 60)  # original 4:3 aspect kept for display
     over = explain.overlay(rgb, heat)
     assert over.shape == rgb.shape and over.dtype == np.uint8
@@ -97,6 +128,13 @@ def test_randomised_copy_changes_top_only(tiny):
     assert torch.equal(first, first_c)
 
 
+def test_explain_image_occlusion_only(tiny):
+    model, processor = tiny
+    ex = explain.explain_image(model, processor, fake_fundus(), torch.device("cpu"), stages=(),
+                               occlusion_patch=16, occlusion_stride=16)
+    assert set(ex.maps) == {"occlusion"}
+
+
 def test_cli_end_to_end(tmp_path, monkeypatch):
     """scripts/explain_heatmaps.py on two image files with the tiny serving-layout model."""
     import json
@@ -122,5 +160,7 @@ def test_cli_end_to_end(tmp_path, monkeypatch):
     assert summary["n_images"] == 2
     assert "occlusion.rim_enrichment" in summary["means"]
     assert "occlusion.randomised_rank_corr" in summary["means"]
+    assert "gradcam_s4.randomised_rank_corr" in summary["means"]
+    assert "gradcam_s3.rim_enrichment" in summary["means"]
     assert (out / "contact_sheet.png").exists()
     assert sorted(p.name for p in (out / "panels").iterdir()) == ["eye0.png", "eye1.png"]

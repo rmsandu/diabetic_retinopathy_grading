@@ -96,7 +96,7 @@ Serving footprint: ≈ 7 s container start-up, ≈ 0.8 GB RAM at peak for normal
 - One seed per configuration; differences under about one QWK point are not claimed.
 - EAM labels come from single graders per dataset; 284 near-identical photo pairs carry different grades (label-noise estimate). IDRiD contains 6 byte-identical file pairs, 3 with different grades.
 - Patient ID and age in the demo table are synthetic and flagged; the eye is read from the optic-disc position.
-- Occlusion heatmaps are implemented (`docs/explainability.md`) but not yet run on these weights or validated against lesion masks, so they are not shown.
+- Grad-CAM and occlusion heatmaps are implemented (`docs/explainability.md`) but not yet run on these weights or validated against lesion masks, so they are not shown.
 
 ## 10. Reproduce
 
