@@ -94,12 +94,48 @@ export const LESION_OPTIONS: readonly string[] = [
 ];
 
 export const SAMPLE_CASES: readonly FundusCase[] = [
-  { imageId: "1001_left", patientId: "1001", eye: "left", age: 54, imageUrl: "/sample-fundus/1001_left.png" },
-  { imageId: "1001_right", patientId: "1001", eye: "right", age: 54, imageUrl: "/sample-fundus/1001_right.png" },
-  { imageId: "1002_left", patientId: "1002", eye: "left", age: 67, imageUrl: "/sample-fundus/1002_left.png" },
-  { imageId: "1002_right", patientId: "1002", eye: "right", age: 67, imageUrl: "/sample-fundus/1002_right.png" },
-  { imageId: "1003_left", patientId: "1003", eye: "left", age: 49, imageUrl: "/sample-fundus/1003_left.png" },
-  { imageId: "1003_right", patientId: "1003", eye: "right", age: 49, imageUrl: "/sample-fundus/1003_right.png" },
+  {
+    imageId: "1001_left",
+    patientId: "1001",
+    eye: "left",
+    age: 54,
+    imageUrl: "/sample-fundus/1001_left.png",
+  },
+  {
+    imageId: "1001_right",
+    patientId: "1001",
+    eye: "right",
+    age: 54,
+    imageUrl: "/sample-fundus/1001_right.png",
+  },
+  {
+    imageId: "1002_left",
+    patientId: "1002",
+    eye: "left",
+    age: 67,
+    imageUrl: "/sample-fundus/1002_left.png",
+  },
+  {
+    imageId: "1002_right",
+    patientId: "1002",
+    eye: "right",
+    age: 67,
+    imageUrl: "/sample-fundus/1002_right.png",
+  },
+  {
+    imageId: "1003_left",
+    patientId: "1003",
+    eye: "left",
+    age: 49,
+    imageUrl: "/sample-fundus/1003_left.png",
+  },
+  {
+    imageId: "1003_right",
+    patientId: "1003",
+    eye: "right",
+    age: 49,
+    imageUrl: "/sample-fundus/1003_right.png",
+  },
 ];
 
 // Blinded AI scores kept separate and only returned via getAiScoreIfUnblinded().
@@ -121,6 +157,29 @@ export function setLoadedAiScores(
   ungradable: Record<string, AiScoreRecord> = {},
 ): void {
   BLINDED_AI_SCORES = { ...ungradable, ...scores };
+}
+
+/** The dataset's reference grade for a photo (IDRiD experts' label). Only the public demo sends
+ *  these, and only for photos the visitor has graded; the clinical workbench keeps them admin-only. */
+export interface ReferenceGrade {
+  imageId: string;
+  drGrade: DRGrade;
+  dmeRisk: number | null;
+}
+
+let REFERENCE_GRADES: Record<string, ReferenceGrade> = {};
+
+export function setLoadedReferenceGrades(grades: Record<string, ReferenceGrade> = {}): void {
+  REFERENCE_GRADES = grades;
+}
+
+/** Like the AI score: nothing before the clinician saved their own grade for the photo. */
+export function getReferenceIfUnblinded(
+  imageId: string,
+  clinicianGrade: ClinicianGradeRecord | undefined,
+): ReferenceGrade | null {
+  if (!clinicianGrade) return null;
+  return REFERENCE_GRADES[imageId] ?? null;
 }
 
 export function isReferable(grade: DRGrade): boolean {
@@ -205,18 +264,38 @@ export function normalizeStoredGrades(raw: unknown): Record<string, ClinicianGra
     if (!value || typeof value !== "object") continue;
     const rec = value as Partial<ClinicianGradeRecord>;
     if (typeof rec.grade !== "number") continue;
-    const doctorId = typeof rec.doctorId === "string" && rec.doctorId.trim() ? rec.doctorId.trim() : "LEGACY";
-    const clinicianName = typeof rec.clinicianName === "string" && rec.clinicianName.trim() ? rec.clinicianName : "Clinician";
-    const lesions = Array.isArray(rec.lesions) ? rec.lesions.filter((x): x is string => typeof x === "string") : [];
+    const doctorId =
+      typeof rec.doctorId === "string" && rec.doctorId.trim() ? rec.doctorId.trim() : "LEGACY";
+    const clinicianName =
+      typeof rec.clinicianName === "string" && rec.clinicianName.trim()
+        ? rec.clinicianName
+        : "Clinician";
+    const lesions = Array.isArray(rec.lesions)
+      ? rec.lesions.filter((x): x is string => typeof x === "string")
+      : [];
     const imageQuality: ImageQuality =
-      rec.imageQuality === "adequate" || rec.imageQuality === "ungradable" ? rec.imageQuality : "good";
-    const referable = typeof rec.referable === "boolean" ? rec.referable : isReferable(rec.grade as DRGrade);
+      rec.imageQuality === "adequate" || rec.imageQuality === "ungradable"
+        ? rec.imageQuality
+        : "good";
+    const referable =
+      typeof rec.referable === "boolean" ? rec.referable : isReferable(rec.grade as DRGrade);
     const comment = typeof rec.comment === "string" ? rec.comment : "";
     const gradedAt = typeof rec.gradedAt === "string" ? rec.gradedAt : new Date().toISOString();
     const modifications =
       Array.isArray(rec.modifications) && rec.modifications.length > 0
         ? rec.modifications
-        : [{ timestamp: gradedAt, doctorId, clinicianName, grade: rec.grade as DRGrade, lesions, imageQuality, referable, comment }];
+        : [
+            {
+              timestamp: gradedAt,
+              doctorId,
+              clinicianName,
+              grade: rec.grade as DRGrade,
+              lesions,
+              imageQuality,
+              referable,
+              comment,
+            },
+          ];
 
     normalized[imageId] = {
       imageId,
@@ -324,7 +403,11 @@ export function computeAgreementSummary(
   }
 
   const qwk =
-    expectedWeighted === 0 ? (observedWeighted === 0 ? 1 : null) : 1 - observedWeighted / expectedWeighted;
+    expectedWeighted === 0
+      ? observedWeighted === 0
+        ? 1
+        : null
+      : 1 - observedWeighted / expectedWeighted;
 
   return {
     nPaired: n,
@@ -365,7 +448,8 @@ export function buildGradesCsv(
     "modification_count",
     "graded_at",
   ];
-  const escape = (v: string | number | boolean | null) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const escape = (v: string | number | boolean | null) =>
+    `"${String(v ?? "").replaceAll('"', '""')}"`;
   const rows = [header.join(",")];
   for (const c of cases) {
     const g = gradesByImage[c.imageId];

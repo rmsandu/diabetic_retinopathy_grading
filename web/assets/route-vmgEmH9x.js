@@ -1,0 +1,1 @@
+import{h as e}from"./index-C-CLEP9I.js";var t=e;export{t as component};
