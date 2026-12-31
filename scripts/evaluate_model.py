@@ -10,7 +10,7 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")  # headless: WSLg sets DISPLAY, and TkAgg crashes at exit off the main thread
-import matplotlib.pyplot as plt  # noqa: E402
+import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from PIL import Image
@@ -160,7 +160,7 @@ def compute_cohort_metrics(
     ]
 
     metrics = {
-        "n_samples": int(len(labels)),
+        "n_samples": len(labels),
         **{key: value for key, value in point.items() if key != "ece"},
         "ece_before": compute_ece(probs_raw, labels),
         "ece_after": point["ece"],
@@ -297,9 +297,9 @@ def save_reliability_diagram(
         accs = (preds == labels).astype(float)
         bin_accs = []
         for i in range(10):
-            mask = (confs >= bins[i]) & (confs <= bins[i + 1] if i == 0 else confs <= bins[i + 1])
-            if i > 0:
-                mask = (confs > bins[i]) & (confs <= bins[i + 1])
+            # first bin closed on both sides, the others (lo, hi]
+            low = confs >= bins[i] if i == 0 else confs > bins[i]
+            mask = low & (confs <= bins[i + 1])
             bin_accs.append(float(np.mean(accs[mask])) if np.any(mask) else np.nan)
         ax.plot(centers, bin_accs, style, label=name)
 
@@ -464,7 +464,7 @@ def main() -> None:
     if run is not None and train_ref.get("model_artifact"):
         try:
             run.use_artifact(train_ref["model_artifact"])
-        except Exception as exc:  # lineage is nice-to-have; never block evaluation on it
+        except Exception as exc:  # noqa: BLE001 - lineage is nice-to-have; never block evaluation on it
             print(f"[WARN] Could not link model artifact {train_ref['model_artifact']}: {exc}")
 
     temperature = 1.0

@@ -45,7 +45,7 @@ jobs:
           # fail here, not with silently skipped tests, if a test dependency is missing
           python -c "import cv2, fastapi, jwt, psycopg, sqlalchemy, uvicorn, transformers"
       - name: Lint (ruff)
-        run: ruff check api scripts/smoke_test.py scripts/idrid_catalog.py scripts/import_idrid_to_db.py tests
+        run: ruff check .
       - name: Tests (SQLite)
         run: pytest -q -rs
       - name: Data API tests on PostgreSQL 16 (as Cloud SQL)
@@ -76,6 +76,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Type check
         run: bunx tsc --noEmit -p .
+      - name: Lint (eslint + prettier)
+        run: bunx eslint src
       - name: Tests
         run: bunx vitest run
       - name: Committed web/ build is up to date with frontend/

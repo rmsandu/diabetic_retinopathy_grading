@@ -55,7 +55,9 @@ describe("image quality and grading workflow", () => {
     renderGradeView({ onSaveGrade: onSave });
     fireEvent.click(screen.getByRole("radio", { name: /Moderate NPDR/ }));
     fireEvent.click(screen.getByRole("button", { name: "Submit grade & reveal AI score" }));
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ grade: 2, referable: true, doctorId: "DR-001" }));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ grade: 2, referable: true, doctorId: "DR-001" }),
+    );
   });
 
   it("locks every grading option while the photograph is ungradable", () => {
@@ -66,7 +68,9 @@ describe("image quality and grading workflow", () => {
     });
 
     expect(screen.getByLabelText("Image quality")).toBeEnabled();
-    expect(screen.getByRole("checkbox", { name: "Referable DR (grade 2 or higher)" })).toBeDisabled();
+    expect(
+      screen.getByRole("checkbox", { name: "Referable DR (grade 2 or higher)" }),
+    ).toBeDisabled();
     for (const radio of screen.getAllByRole("radio")) {
       expect(radio).toBeDisabled();
     }

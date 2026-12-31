@@ -122,7 +122,9 @@ describe("backend /api/workbench response (fixture)", () => {
     setLoadedAiScores(data.aiScores, data.aiUngradable);
     for (const [imageId, grade] of Object.entries(data.grades)) {
       expect(getAiScoreIfUnblinded(imageId, grade)).not.toBeNull();
-      expect(grade.modifications.at(-1)?.grade).toBe(grade.imageQuality === "ungradable" ? 0 : grade.grade);
+      expect(grade.modifications.at(-1)?.grade).toBe(
+        grade.imageQuality === "ungradable" ? 0 : grade.grade,
+      );
     }
   });
 

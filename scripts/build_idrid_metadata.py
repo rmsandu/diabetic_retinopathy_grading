@@ -42,7 +42,7 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from src.clean_split import crop_to_fundus  # noqa: E402
+from src.clean_split import crop_to_fundus
 
 IDRID_ROOT = ROOT / "data/idrid/B. Disease Grading"
 OUT_DIR = ROOT / "data/splits/idrid"
