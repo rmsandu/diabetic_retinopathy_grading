@@ -32,7 +32,9 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
   const [truth, setTruth] = useState<TruthRow[]>([]);
 
   const loadTruth = () => {
-    fetchGroundTruth().then(setTruth).catch((e: unknown) => setStatus(String(e)));
+    fetchGroundTruth()
+      .then(setTruth)
+      .catch((e: unknown) => setStatus(String(e)));
   };
   useEffect(loadTruth, []);
 
@@ -54,7 +56,8 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
         setStatus(e instanceof Error ? e.message : String(e));
       }
     }
-    if (failed.length) setStatus(`${ok} of ${list.length} images imported. Failed: ${failed.join(", ")}`);
+    if (failed.length)
+      setStatus(`${ok} of ${list.length} images imported. Failed: ${failed.join(", ")}`);
     else setStatus(`${ok} of ${files.length} images imported.`);
     setBusy(false);
     onChanged();
@@ -87,12 +90,15 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
   }, [truth, grades, aiScores]);
 
   return (
-    <section className="space-y-4 rounded-xl border border-primary/30 bg-card p-4" aria-label="Admin tools">
+    <section
+      className="space-y-4 rounded-xl border border-primary/30 bg-card p-4"
+      aria-label="Admin tools"
+    >
       <div>
         <h3 className="text-base font-semibold text-foreground">Admin · IDRiD data and model</h3>
         <p className="text-xs text-muted-foreground">
-          Only admins see this panel. True labels are never shown to graders. New photos get
-          their AI scores with "Score new photos" above.
+          Only admins see this panel. True labels are never shown to graders. New photos get their
+          AI scores with "Score new photos" above.
         </p>
       </div>
 
@@ -129,7 +135,11 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
           />
         </label>
       </div>
-      {status && <p className="text-xs text-foreground" role="status">{status}</p>}
+      {status && (
+        <p className="text-xs text-foreground" role="status">
+          {status}
+        </p>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         {[
@@ -139,16 +149,27 @@ export function AdminPanel({ grades, aiScores, aiUngradable = {}, onChanged }: A
           <div key={title} className="rounded-lg border border-border p-3 text-xs">
             <p className="font-semibold text-foreground">{title}</p>
             <p className="text-muted-foreground">n = {s.nPaired}</p>
-            <p>Exact: {pct(s.exactAgreement)} · Within 1: {pct(s.withinOneAgreement)}</p>
-            <p>QWK: {num(s.qwk)} · Referable agreement: {pct(s.referableAgreement)}</p>
-            <p>Sensitivity: {pct(s.referableSensitivity)} · Specificity: {pct(s.referableSpecificity)}</p>
+            <p>
+              Exact: {pct(s.exactAgreement)} · Within 1: {pct(s.withinOneAgreement)}
+            </p>
+            <p>
+              QWK: {num(s.qwk)} · Referable agreement: {pct(s.referableAgreement)}
+            </p>
+            <p>
+              Sensitivity: {pct(s.referableSensitivity)} · Specificity:{" "}
+              {pct(s.referableSpecificity)}
+            </p>
           </div>
         ))}
       </div>
       {refused.length > 0 && (
-        <div className="rounded-lg border border-grade-2/40 p-3 text-xs" aria-label="Refused by the quality gate">
+        <div
+          className="rounded-lg border border-grade-2/40 p-3 text-xs"
+          aria-label="Refused by the quality gate"
+        >
           <p className="font-semibold text-foreground">
-            Refused by the quality gate: {refused.length} image{refused.length === 1 ? "" : "s"} (no AI grade)
+            Refused by the quality gate: {refused.length} image{refused.length === 1 ? "" : "s"} (no
+            AI grade)
           </p>
           <ul className="mt-1 space-y-0.5 text-muted-foreground">
             {refused.map((r) => (

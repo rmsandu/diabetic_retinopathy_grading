@@ -10,13 +10,21 @@ const GRADE_CLASS: Record<DRGrade, string> = {
 
 export function GradeChip({ grade }: { grade: DRGrade }) {
   return (
-    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${GRADE_CLASS[grade]}`}>
+    <span
+      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${GRADE_CLASS[grade]}`}
+    >
       Grade {grade} · {DR_LABELS[grade]}
     </span>
   );
 }
 
-export function AgreementBadge({ clinicianGrade, aiGrade }: { clinicianGrade: DRGrade; aiGrade: DRGrade }) {
+export function AgreementBadge({
+  clinicianGrade,
+  aiGrade,
+}: {
+  clinicianGrade: DRGrade;
+  aiGrade: DRGrade;
+}) {
   const diff = Math.abs(clinicianGrade - aiGrade);
   if (diff === 0) {
     return (

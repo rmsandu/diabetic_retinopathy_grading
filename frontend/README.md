@@ -20,3 +20,7 @@ single-page app into `../web/`, which the API serves at `/` next to the API at `
 
 Sign-in: Google (when the backend has `GOOGLE_CLIENT_ID`), with email + password as the offline
 fallback. All backend calls go through `src/lib/api-client.ts` and `src/lib/workbench-data.ts`.
+
+**Public demo build:** `bash deploy/build_pages.sh` (from the repo root) builds the same UI with
+`VITE_STATIC_DEMO=1` for GitHub Pages: no backend, `src/lib/static-demo.ts` answers the API calls
+in the browser from `static-demo/demo.json` and keeps the visitor's grades in localStorage.

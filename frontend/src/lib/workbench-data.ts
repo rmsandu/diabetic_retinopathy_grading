@@ -1,5 +1,11 @@
 import { apiFetch } from "@/lib/api-client";
-import type { AiScoreRecord, ClinicianGradeRecord, DRGrade, FundusCase } from "@/lib/dr-data";
+import type {
+  AiScoreRecord,
+  ClinicianGradeRecord,
+  DRGrade,
+  FundusCase,
+  ReferenceGrade,
+} from "@/lib/dr-data";
 
 export interface WorkbenchData {
   userId: string;
@@ -15,6 +21,8 @@ export interface WorkbenchData {
   aiScores: Record<string, AiScoreRecord>;
   /** Photos the backend's quality gate refused: an AI score with no grade, and the reason. */
   aiUngradable?: Record<string, AiScoreRecord>;
+  /** Public demo only: the IDRiD reference grade of each photo this visitor has graded. */
+  referenceGrades?: Record<string, ReferenceGrade>;
 }
 
 /** One call: cases (with signed image URLs), own grades + history, and the AI scores this user may see.
@@ -23,12 +31,22 @@ export async function fetchWorkbench(): Promise<WorkbenchData> {
   return apiFetch<WorkbenchData>("/workbench");
 }
 
-export async function saveGradeRecord(_userId: string, record: ClinicianGradeRecord): Promise<void> {
+export async function saveGradeRecord(
+  _userId: string,
+  record: ClinicianGradeRecord,
+): Promise<void> {
   const { modifications: _mods, imageId, ...body } = record;
-  await apiFetch(`/grades/${encodeURIComponent(imageId)}`, { method: "PUT", body: JSON.stringify(body) });
+  await apiFetch(`/grades/${encodeURIComponent(imageId)}`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
 }
 
-export async function saveProfile(_userId: string, fullName: string, doctorId: string): Promise<void> {
+export async function saveProfile(
+  _userId: string,
+  fullName: string,
+  doctorId: string,
+): Promise<void> {
   await apiFetch("/me/profile", { method: "PUT", body: JSON.stringify({ fullName, doctorId }) });
 }
 
@@ -43,12 +61,17 @@ export async function fetchGroundTruth(): Promise<TruthRow[]> {
 }
 
 /** Admin: upserts labels for images that exist; returns how many were saved / skipped. */
-export async function saveGroundTruth(rows: TruthRow[]): Promise<{ saved: number; skipped: number }> {
+export async function saveGroundTruth(
+  rows: TruthRow[],
+): Promise<{ saved: number; skipped: number }> {
   return apiFetch("/ground-truth", { method: "PUT", body: JSON.stringify(rows) });
 }
 
 /** Admin: uploads image files into the backend's image store and creates their cases. */
-export async function uploadCaseImages(files: File[], split: string): Promise<{ saved: number; failed: string[] }> {
+export async function uploadCaseImages(
+  files: File[],
+  split: string,
+): Promise<{ saved: number; failed: string[] }> {
   const form = new FormData();
   for (const f of files) form.append("files", f, f.name);
   form.append("split", split);
@@ -73,7 +96,8 @@ export function parseIdridLabels(csv: string): TruthRow[] {
   const nameIdx = header.findIndex((h) => h.includes("image"));
   const gradeIdx = header.findIndex((h) => h.includes("retinopathy"));
   const dmeIdx = header.findIndex((h) => h.includes("edema") || h.includes("oedema"));
-  if (nameIdx < 0 || gradeIdx < 0) throw new Error("CSV needs 'Image name' and 'Retinopathy grade' columns.");
+  if (nameIdx < 0 || gradeIdx < 0)
+    throw new Error("CSV needs 'Image name' and 'Retinopathy grade' columns.");
   const rows: TruthRow[] = [];
   for (const line of lines.slice(1)) {
     const cells = line.split(",").map((c) => c.trim());

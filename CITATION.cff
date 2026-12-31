@@ -1,0 +1,44 @@
+cff-version: 1.2.0
+message: "If you use this software, the hosted demo or the trained model, please cite it as below."
+title: "Diabetic retinopathy grading: a blind-first clinical review workbench with a SwinV2-tiny model"
+type: software
+authors:
+  - family-names: Sandu
+    given-names: Raluca M.
+repository-code: "https://github.com/rmsandu/diabetic_retinopathy_grading"
+url: "https://rmsandu.github.io/diabetic_retinopathy_grading/"
+license: Apache-2.0
+date-released: "2026-12-31"
+keywords:
+  - diabetic retinopathy
+  - fundus photography
+  - medical imaging
+  - SwinV2
+  - human-in-the-loop
+references:
+  - type: article
+    title: "Compact vision models match domain-specific foundation models for several retinal imaging classification tasks: A systematic benchmark"
+    authors:
+      - family-names: Isztl
+        given-names: D.
+      - family-names: Spitznagel
+        given-names: T.
+      - family-names: Somfai
+        given-names: G. M.
+      - family-names: Santos
+        given-names: R.
+    journal: "PLOS One"
+    volume: 21
+    issue: 8
+    year: 2026
+    doi: 10.1371/journal.pone.0356202
+  - type: article
+    title: "Indian Diabetic Retinopathy Image Dataset (IDRiD): A Database for Diabetic Retinopathy Screening Research"
+    authors:
+      - family-names: Porwal
+        given-names: P.
+    journal: "Data"
+    volume: 3
+    issue: 3
+    year: 2018
+    doi: 10.3390/data3030025

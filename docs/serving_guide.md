@@ -18,6 +18,12 @@ What the 4090 does **not** need: Docker (Cloud Build builds the image in Google 
 (the built web UI is committed in `web/`; its source is in `frontend/`), a GPU for the cloud part
 (the cloud runs on CPU; the GPU is only used for the optional local check in step 3).
 
+**Status (31 Dec 2026): not deployed.** Everything this guide creates was exported and deleted
+to stop the charges (about USD 10 a month, mostly Cloud SQL). The public demo now runs for free on
+GitHub Pages (README, "GitHub Pages demo"). The scripts are unchanged: follow this guide to bring
+the workbench back. On a machine other than the 4090, get the weights first with
+`hf download rmsandu/dr-grading-swinv2-tiny-512 --local-dir models/clean_v1_A_ce_512`.
+
 Status (8 Dec): CI tests every push, including the Cloud Run Docker image against PostgreSQL 16
 (random-weights model, mocked Google token). The real weights pass `tests/test_real_model.py` on
 the 4090 (all 516 IDRiD photos graded, metrics match the offline evaluation). Not yet run against a

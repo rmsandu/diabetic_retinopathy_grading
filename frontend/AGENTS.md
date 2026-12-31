@@ -27,6 +27,12 @@ is no longer connected: edit the code here directly. The root `AGENTS.md` (promp
 - AI scores may have no grade: photos the quality gate refused come in `aiUngradable` and are
   shown as "no AI grade" with the reason (`hasAiGrade()` in `src/lib/dr-data.ts`).
 - Sign-in: Google (when the backend has `GOOGLE_CLIENT_ID`), email + password as fallback.
+- Exception, the public GitHub Pages demo (`VITE_STATIC_DEMO=1`, `deploy/build_pages.sh`): there
+  is no backend; `src/lib/static-demo.ts` answers the same API calls in the browser from
+  `static-demo/demo.json` and keeps the guest's grades in localStorage, so there the blinding is
+  done by the browser. Only the demo sends `referenceGrades` (the IDRiD grade, revealed after the
+  visitor's own grade). Keep static-demo.ts in step with `api/data.py` when a response changes.
+  Plain `<a href>` links inside the app go through `appPath()` (the demo lives under `/<repo>/`).
 - The Lovable Cloud leftovers (Supabase client, drizzle migrations, unused shadcn components,
   sample images) were removed. Of `src/components/ui/` only `button.tsx` is used; add others
   back with the shadcn CLI when needed. Their unused packages (Supabase, Radix widgets, drizzle,

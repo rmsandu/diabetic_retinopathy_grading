@@ -1,5 +1,12 @@
 import type { ReactNode } from "react";
-import { CircleCheck, EyeOff, ImageOff, ShieldCheck, TriangleAlert } from "lucide-react";
+import {
+  BadgeCheck,
+  CircleCheck,
+  EyeOff,
+  ImageOff,
+  ShieldCheck,
+  TriangleAlert,
+} from "lucide-react";
 import { AgreementBadge, GradeChip } from "@/components/GradeChip";
 import { HelpTip } from "@/components/HelpTip";
 import { StepHeading } from "@/components/StepHeading";
@@ -8,8 +15,10 @@ import {
   isReferable,
   type AiScoreRecord,
   type ClinicianGradeRecord,
+  type ReferenceGrade,
 } from "@/lib/dr-data";
 import { MODEL_CARD, pct, splitModelVersion } from "@/lib/model-card";
+import { appPath } from "@/lib/paths";
 
 const { calibration, cohorts } = MODEL_CARD;
 
@@ -39,7 +48,7 @@ export function ConfidenceHelp() {
         relative signal, not an exact probability.
       </span>
       <a
-        href="/model#calibration"
+        href={appPath("/model#calibration")}
         target="_blank"
         rel="noopener"
         className="block font-medium text-primary hover:underline"
@@ -69,7 +78,7 @@ export function ModelHelp({ version }: { version: string }) {
         </span>
       )}
       <a
-        href="/model"
+        href={appPath("/model")}
         target="_blank"
         rel="noopener"
         className="block font-medium text-primary hover:underline"
@@ -95,10 +104,40 @@ function Tile({ label, help, children }: { label: string; help?: ReactNode; chil
 interface AiResultCardProps {
   existing: ClinicianGradeRecord | undefined;
   revealedAi: AiScoreRecord | null | undefined;
+  /** Public demo: the IDRiD experts' grade, revealed together with the AI score. */
+  reference?: ReferenceGrade | null;
+}
+
+const DME_RISK: Record<number, string> = { 0: "none", 1: "low", 2: "high" };
+
+/** The dataset's own grade for the photo, so a demo visitor can check themselves and the AI. */
+function ReferenceRow({ reference }: { reference: ReferenceGrade }) {
+  return (
+    <div
+      data-testid="reference-grade"
+      className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-xs"
+    >
+      <span className="inline-flex items-center gap-1 font-medium text-muted-foreground">
+        <BadgeCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" /> IDRiD reference grade
+      </span>
+      <GradeChip grade={reference.drGrade} />
+      {reference.dmeRisk != null && (
+        <span className="text-muted-foreground">
+          Macular oedema risk: {DME_RISK[reference.dmeRisk] ?? reference.dmeRisk}
+        </span>
+      )}
+      <HelpTip label="What is the reference grade?" align="end">
+        <span className="block">
+          The grade the IDRiD experts gave this photo (Porwal et al., 2018). The public demo shows
+          it once you have saved your own grade, so you can compare yourself and the AI with it.
+        </span>
+      </HelpTip>
+    </div>
+  );
 }
 
 /** Step 4: the AI result, shown only after the clinician saved a grade (blinding). */
-export function AiResultCard({ existing, revealedAi }: AiResultCardProps) {
+export function AiResultCard({ existing, revealedAi, reference }: AiResultCardProps) {
   if (!existing || !revealedAi) {
     return (
       <div
@@ -169,6 +208,8 @@ export function AiResultCard({ existing, revealedAi }: AiResultCardProps) {
         </div>
       </div>
 
+      {reference && <ReferenceRow reference={reference} />}
+
       {graded ? (
         <div className="grid grid-cols-2 gap-2">
           <Tile
@@ -229,7 +270,7 @@ export function AiResultCard({ existing, revealedAi }: AiResultCardProps) {
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-background/50 px-3 py-2 text-xs">
         <span className="font-medium text-muted-foreground">Model</span>
         <a
-          href="/model"
+          href={appPath("/model")}
           target="_blank"
           rel="noopener"
           className="min-w-0 truncate rounded-md bg-secondary px-2 py-0.5 font-mono text-foreground hover:bg-secondary/70 hover:underline"

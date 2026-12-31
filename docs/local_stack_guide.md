@@ -35,8 +35,13 @@ ground truth and uploads are admin-only, and every grade save adds a row to
 
 ## 1. On the Mac with Docker (recommended fallback)
 
-You need: Docker Desktop, this repo, the model folder `models/clean_v1_A_ce_512/` copied from the
-4090 (it has `model.safetensors`, ~110 MB), and the IDRiD download in `data/idrid/`.
+You need: Docker Desktop, this repo, the model folder `models/clean_v1_A_ce_512/` (it has
+`model.safetensors`, ~110 MB) and the IDRiD download in `data/idrid/`. Both are free downloads:
+
+```bash
+hf download rmsandu/dr-grading-swinv2-tiny-512 --local-dir models/clean_v1_A_ce_512   # pip install huggingface_hub
+python scripts/download_data.py --dataset idrid --data-dir data                       # Zenodo, checksum-verified
+```
 
 ```bash
 cd ~/develop/retina_DR            # this repo

@@ -23,6 +23,7 @@ import {
   LESION_OPTIONS,
   formatAuditTimestamp,
   getAiScoreIfUnblinded,
+  getReferenceIfUnblinded,
   isReferable,
   recordGradeModification,
   type ClinicianGradeRecord,
@@ -97,6 +98,7 @@ export function FundusGradeView({
   const setFormOpen = (open: boolean) =>
     setFormOpenById((prev) => ({ ...prev, [activeCase.imageId]: open }));
   const revealedAi = getAiScoreIfUnblinded(activeCase.imageId, existing);
+  const reference = getReferenceIfUnblinded(activeCase.imageId, existing);
   const ungradedNext = cases.find(
     (c) => c.imageId !== activeCase.imageId && !gradesByImage[c.imageId],
   );
@@ -751,7 +753,7 @@ export function FundusGradeView({
             </div>
           </div>
 
-          <AiResultCard existing={existing} revealedAi={revealedAi} />
+          <AiResultCard existing={existing} revealedAi={revealedAi} reference={reference} />
 
           {existing && existing.modifications.length > 0 && (
             <details className="group rounded-xl border border-border bg-card p-4">

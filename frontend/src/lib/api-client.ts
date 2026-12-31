@@ -5,9 +5,14 @@
  * VITE_API_URL sets the backend address. Default "/api": the UI is served by the backend itself
  * (one URL, e.g. Cloud Run or http://localhost:8080). For `vite dev`, set VITE_API_URL=http://localhost:8080/api.
  * The session token lives in localStorage, so it survives reloads; it expires after 12 hours.
+ *
+ * VITE_STATIC_DEMO=1 builds the public GitHub Pages demo: there is no backend, and every call is
+ * answered in the browser by lib/static-demo.ts (photos, AI scores and reference grades from a
+ * static file, the visitor's grades in localStorage).
  */
 
 export const API_URL = (import.meta.env["VITE_API_URL"] ?? "/api").replace(/\/$/, "");
+export const STATIC_DEMO = import.meta.env["VITE_STATIC_DEMO"] === "1";
 const TOKEN_KEY = "dr_workbench_token";
 
 export interface SessionUser {
@@ -51,8 +56,13 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
   const token = getToken();
+  if (STATIC_DEMO) {
+    // A separate chunk, fetched only by the demo build (the workbench build carries it unused).
+    const { staticFetch } = await import("@/lib/static-demo");
+    return staticFetch<T>(path, init, token);
+  }
+  const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -106,9 +116,18 @@ export async function signInWithGoogle(credential: string): Promise<SessionUser>
   return r.user;
 }
 
+/** Public demo only: a guest clinician, no account needed. */
+export async function signInAsGuest(): Promise<SessionUser> {
+  const r = await apiFetch<AuthResponse>("/auth/demo", { method: "POST" });
+  setToken(r.token);
+  return r.user;
+}
+
 export interface AuthConfig {
   googleClientId: string | null;
   passwordSignup: boolean;
+  /** Public demo: the sign-in page offers "Try the demo as a guest" instead of accounts. */
+  demo?: boolean;
   /** Version of the model the server runs (run name @ weights hash); null if unknown. */
   modelVersion?: string | null;
 }
@@ -117,7 +136,7 @@ export async function fetchAuthConfig(): Promise<AuthConfig> {
   try {
     return await apiFetch<AuthConfig>("/config");
   } catch {
-    return { googleClientId: null, passwordSignup: false, modelVersion: null };
+    return { googleClientId: null, passwordSignup: false, modelVersion: null, demo: false };
   }
 }
 

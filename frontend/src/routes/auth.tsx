@@ -1,6 +1,13 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { currentUser, fetchAuthConfig, signIn, signInWithGoogle, signUp } from "@/lib/api-client";
+import {
+  currentUser,
+  fetchAuthConfig,
+  signIn,
+  signInAsGuest,
+  signInWithGoogle,
+  signUp,
+} from "@/lib/api-client";
 
 interface GoogleId {
   initialize: (o: { client_id: string; callback: (r: { credential: string }) => void }) => void;
@@ -49,6 +56,7 @@ function AuthPage() {
   const [googleReady, setGoogleReady] = useState(false);
   const [passwordSignup, setPasswordSignup] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [demo, setDemo] = useState(false);
   const googleButton = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,8 +72,10 @@ function AuthPage() {
       const cfg = await fetchAuthConfig();
       if (cancelled) return;
       setPasswordSignup(cfg.passwordSignup);
+      setDemo(Boolean(cfg.demo));
       if (!cfg.googleClientId) {
-        setShowPassword(true);
+        // The public demo has no accounts to sign in to: only the guest button.
+        if (!cfg.demo) setShowPassword(true);
         return;
       }
       try {
@@ -113,6 +123,18 @@ function AuthPage() {
     }
   };
 
+  const tryAsGuest = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await signInAsGuest();
+      void navigate({ to: "/workbench", replace: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The demo could not start.");
+      setBusy(false);
+    }
+  };
+
   const input =
     "h-10 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground";
 
@@ -133,6 +155,22 @@ function AuthPage() {
             Sign in to start. The AI grade stays hidden until you save your own grade.
           </p>
         </div>
+        {demo && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void tryAsGuest()}
+              className="inline-flex h-10 w-full items-center justify-center rounded-md bg-primary px-3 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+            >
+              Try the demo as a guest
+            </button>
+            <p className="text-xs text-muted-foreground">
+              Public demo: no account needed. Your grades are saved only in this browser. After each
+              grade you see the AI result and the IDRiD reference grade.
+            </p>
+          </div>
+        )}
         <div
           ref={googleButton}
           data-testid="google-signin"

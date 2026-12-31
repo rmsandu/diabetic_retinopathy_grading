@@ -18,6 +18,7 @@ import {
   getAiScoreIfUnblinded,
   hasAiGrade,
   setLoadedAiScores,
+  setLoadedReferenceGrades,
   type FundusCase,
   type ClinicianGradeRecord,
   type DRGrade,
@@ -32,10 +33,14 @@ export const Route = createFileRoute("/_authenticated/workbench")({
         content:
           "Grade colour fundus photographs on the 5-stage ICDR scale, then compare with a blinded AI score.",
       },
-      { property: "og:title", content: "AI Assisted Workflow for Retina Diseases — IDRiD Blinded Grading" },
+      {
+        property: "og:title",
+        content: "AI Assisted Workflow for Retina Diseases — IDRiD Blinded Grading",
+      },
       {
         property: "og:description",
-        content: "IDRiD diabetic retinopathy grading on the ICDR scale with a blinded AI comparison.",
+        content:
+          "IDRiD diabetic retinopathy grading on the ICDR scale with a blinded AI comparison.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -47,9 +52,28 @@ export const Route = createFileRoute("/_authenticated/workbench")({
 type TabView = "cases" | "grade" | "dashboard";
 const EMPTY_CASES: FundusCase[] = [];
 
-const STEPS: { step: string; tab: TabView; label: string; hint: string; icon: typeof Eye; target?: string }[] = [
-  { step: "2", tab: "cases", label: "Choose a case", hint: "Filter the list, open a photo", icon: Eye },
-  { step: "3", tab: "grade", label: "Grade the photo", hint: "Quality, ICDR grade, referral", icon: Microscope },
+const STEPS: {
+  step: string;
+  tab: TabView;
+  label: string;
+  hint: string;
+  icon: typeof Eye;
+  target?: string;
+}[] = [
+  {
+    step: "2",
+    tab: "cases",
+    label: "Choose a case",
+    hint: "Filter the list, open a photo",
+    icon: Eye,
+  },
+  {
+    step: "3",
+    tab: "grade",
+    label: "Grade the photo",
+    hint: "Quality, ICDR grade, referral",
+    icon: Microscope,
+  },
   {
     step: "4",
     tab: "grade",
@@ -58,14 +82,23 @@ const STEPS: { step: string; tab: TabView; label: string; hint: string; icon: ty
     icon: ShieldCheck,
     target: "ai-result",
   },
-  { step: "5", tab: "dashboard", label: "Review agreement", hint: "You vs AI, export CSV", icon: BarChart3 },
+  {
+    step: "5",
+    tab: "dashboard",
+    label: "Review agreement",
+    hint: "You vs AI, export CSV",
+    icon: BarChart3,
+  },
 ];
 
 function WorkbenchPreview() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data, error: loadError } = useQuery({ queryKey: ["workbench"], queryFn: fetchWorkbench });
-  if (data) setLoadedAiScores(data.aiScores, data.aiUngradable);
+  if (data) {
+    setLoadedAiScores(data.aiScores, data.aiUngradable);
+    setLoadedReferenceGrades(data.referenceGrades);
+  }
   const ALL_CASES = data?.cases ?? EMPTY_CASES;
   const [saveError, setSaveError] = useState("");
   const [activeTab, setActiveTab] = useState<TabView>("cases");
@@ -123,7 +156,9 @@ function WorkbenchPreview() {
   const goToStep = (tab: TabView, target?: string) => {
     setActiveTab(tab);
     if (target) {
-      requestAnimationFrame(() => document.getElementById(target)?.scrollIntoView({ behavior: "smooth" }));
+      requestAnimationFrame(() =>
+        document.getElementById(target)?.scrollIntoView({ behavior: "smooth" }),
+      );
     }
   };
 
@@ -153,7 +188,10 @@ function WorkbenchPreview() {
       // AI filters strictly apply only after clinician has graded the image
       if (
         aiGradeFilter !== "all" &&
-        (!clin || clin.imageQuality === "ungradable" || !hasAiGrade(ai) || ai.grade !== aiGradeFilter)
+        (!clin ||
+          clin.imageQuality === "ungradable" ||
+          !hasAiGrade(ai) ||
+          ai.grade !== aiGradeFilter)
       )
         return false;
       if (
@@ -202,7 +240,11 @@ function WorkbenchPreview() {
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {ALL_CASES.length} IDRiD photos ·{" "}
-            <button type="button" onClick={() => void handleSignOut()} className="text-primary underline">
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="text-primary underline"
+            >
               Sign out
             </button>
           </p>
@@ -224,7 +266,9 @@ function WorkbenchPreview() {
               <StepBadge step="1" state="current" />
               <div className="text-xs">
                 <p className="text-sm font-semibold text-foreground">Your details</p>
-                <p className="text-muted-foreground">Save your name and doctor ID to unlock steps 2–5.</p>
+                <p className="text-muted-foreground">
+                  Save your name and doctor ID to unlock steps 2–5.
+                </p>
               </div>
             </div>
           )}
@@ -402,12 +446,27 @@ function WorkbenchPreview() {
               Grade a colour fundus photograph on the 5-stage ICDR scale
             </p>
             <p className="mt-1 text-sm text-muted-foreground">
-              0 No DR · 1 Mild NPDR · 2 Moderate NPDR · 3 Severe NPDR · 4 Proliferative DR. Your grade
-              is saved first; the AI grade is revealed only after you submit. Follow steps 1–5.
+              0 No DR · 1 Mild NPDR · 2 Moderate NPDR · 3 Severe NPDR · 4 Proliferative DR. Your
+              grade is saved first; the AI grade is revealed only after you submit. Follow steps
+              1–5.
             </p>
           </header>
-          {loadError && <p role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive">Cases couldn't load. Refresh to try again.</p>}
-          {saveError && <p role="alert" className="rounded-md border border-destructive p-3 text-sm text-destructive">{saveError}</p>}
+          {loadError && (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive p-3 text-sm text-destructive"
+            >
+              Cases couldn't load. Refresh to try again.
+            </p>
+          )}
+          {saveError && (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive p-3 text-sm text-destructive"
+            >
+              {saveError}
+            </p>
+          )}
           {!data && !loadError && <p className="text-sm text-muted-foreground">Loading cases…</p>}
           {data && !data.profileComplete && (
             <div className="space-y-3">
@@ -420,13 +479,16 @@ function WorkbenchPreview() {
               />
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <UserRound className="h-4 w-4 text-primary" aria-hidden="true" />
-                Your name and doctor ID are recorded with every grade, together with your sign-in email
-                and the exact AI model version.
+                Your name and doctor ID are recorded with every grade, together with your sign-in
+                email and the exact AI model version.
               </p>
             </div>
           )}
           {data && data.profileComplete && editingProfile && (
-            <p role="status" className="flex items-center gap-2 rounded-lg border border-primary/50 bg-primary/10 p-3 text-sm text-foreground">
+            <p
+              role="status"
+              className="flex items-center gap-2 rounded-lg border border-primary/50 bg-primary/10 p-3 text-sm text-foreground"
+            >
               <Lock className="h-4 w-4 text-primary" aria-hidden="true" />
               {lockedReason}
             </p>
@@ -437,7 +499,9 @@ function WorkbenchPreview() {
                 <div className="flex items-start gap-2.5">
                   <StepBadge step="2" state="current" />
                   <div>
-                    <h2 className="text-2xl font-bold tracking-tight text-foreground">Choose a case</h2>
+                    <h2 className="text-2xl font-bold tracking-tight text-foreground">
+                      Choose a case
+                    </h2>
                     <p className="text-sm text-muted-foreground">
                       IDRiD photos imported by your admin. Filter in the sidebar, then press Grade.
                     </p>
@@ -510,7 +574,9 @@ function WorkbenchPreview() {
                           <td className="px-4 py-3 font-mono text-muted-foreground">
                             {c.patientId}
                           </td>
-                          <td className="px-4 py-3 capitalize">{c.eye === "unknown" ? "—" : c.eye}</td>
+                          <td className="px-4 py-3 capitalize">
+                            {c.eye === "unknown" ? "—" : c.eye}
+                          </td>
                           <td className="px-4 py-3 font-mono">{c.age ?? "—"}</td>
                           <td className="px-4 py-3">
                             <span
@@ -605,7 +671,9 @@ function WorkbenchPreview() {
             <div className="flex items-start gap-2.5">
               <StepBadge step="5" state="current" />
               <div>
-                <h2 className="text-2xl font-bold tracking-tight text-foreground">Review agreement</h2>
+                <h2 className="text-2xl font-bold tracking-tight text-foreground">
+                  Review agreement
+                </h2>
                 <p className="text-sm text-muted-foreground">
                   Your grades against the AI, across the photos you graded. Export them as CSV.
                 </p>
@@ -614,15 +682,13 @@ function WorkbenchPreview() {
           )}
 
           {canGrade && activeTab === "dashboard" && (
-            <DashboardView
-              cases={ALL_CASES}
-              gradesByImage={gradesByImage}
-              onOpenCase={openCase}
-            />
+            <DashboardView cases={ALL_CASES} gradesByImage={gradesByImage} onOpenCase={openCase} />
           )}
 
           {canGrade && activeTab === "dashboard" && (
-            <ScoreCard onChanged={() => void queryClient.invalidateQueries({ queryKey: ["workbench"] })} />
+            <ScoreCard
+              onChanged={() => void queryClient.invalidateQueries({ queryKey: ["workbench"] })}
+            />
           )}
 
           {canGrade && activeTab === "dashboard" && data?.isAdmin && (

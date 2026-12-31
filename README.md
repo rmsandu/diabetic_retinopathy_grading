@@ -9,7 +9,9 @@ It covers the whole path: data audit, a leakage-free re-split, fine-tuning on an
 evaluation with confidence intervals and an external test set, a quality gate, and a FastAPI +
 PostgreSQL backend with a React UI that runs on a laptop, a hospital server or Google Cloud Run.
 
-- **Live workbench:** <https://dr-workbench-fqomvlqumq-oa.a.run.app> (Google sign-in; the model page at `/model` is public)
+- **Live demo:** <https://rmsandu.github.io/diabetic_retinopathy_grading/>. No account needed: grade a
+  photo, then see the AI result and the IDRiD reference grade. Static and free, see [below](#github-pages-demo).
+- **Weights:** [`rmsandu/dr-grading-swinv2-tiny-512`](https://huggingface.co/rmsandu/dr-grading-swinv2-tiny-512) on Hugging Face (CC BY-NC 4.0)
 - **Model card:** [`docs/model_card.md`](docs/model_card.md)
 - **Full results write-up:** [`docs/results_summary.md`](docs/results_summary.md)
 
@@ -125,23 +127,48 @@ flowchart LR
 - IDRiD patient IDs and ages in the demo are **synthetic** and flagged as such; the eye is derived from the
   optic-disc position.
 
+## GitHub Pages demo
+
+The [live demo](https://rmsandu.github.io/diabetic_retinopathy_grading/) is the same UI with no server
+behind it, so it costs nothing to host. There is no database and no model running:
+
+- `frontend/static-demo/demo.json` holds the 512 demo photos' metadata, their AI scores and the IDRiD
+  reference grades. The scores were computed once with the same model and pipeline as the workbench
+  (`scripts/build_pages_demo.py --score`).
+- The photos are rebuilt from the IDRiD download (Zenodo, CC BY 4.0) on every deploy, and the build checks
+  that they are byte for byte the ones the scores were computed on (`deploy/build_pages.sh`,
+  `.github/workflows/pages.yml`).
+- Each visitor is a guest clinician. Their grades are kept in their own browser (localStorage) and never
+  leave it. The AI grade and the reference grade appear only after they save their own grade, but in the
+  demo the browser hides them, not a server, so the blinding is a teaching aid there.
+- The 2 black quality-gate examples are left out: they come from EAM, which may not be redistributed.
+
 ## Run it
 
 ### 1. Locally with Docker (Mac, hospital server, any VM)
 
-Needs Docker and the trained weights in `models/clean_v1_A_ce_512/model.safetensors` (≈110 MB, not in git).
+Needs Docker, the trained weights (≈110 MB, not in git) and the IDRiD photos (≈200 MB). Both downloads
+are free, and after them nothing leaves the machine:
 
 ```bash
+hf download rmsandu/dr-grading-swinv2-tiny-512 --local-dir models/clean_v1_A_ce_512   # pip install huggingface_hub
+python scripts/download_data.py --dataset idrid --data-dir data   # IDRiD from Zenodo, checksum-verified
 cp .env.example .env                 # set SECRET_KEY and POSTGRES_PASSWORD
 docker compose up -d --build         # PostgreSQL + API + UI on http://localhost:8080 (API docs at /docs)
 docker compose run --rm api python scripts/import_idrid_to_db.py --idrid-dir /idrid --score
 ```
 
-The import prints the AI agreement with the IDRiD labels; it should match the offline evaluation
-(QWK 0.815). Nothing leaves the machine. Full guide, including a no-Docker SQLite mode:
-[`docs/local_stack_guide.md`](docs/local_stack_guide.md).
+There is no database to download. The import builds it from the photos: cases, IDRiD reference grades
+(admin-only) and an AI score for every photo, computed on your CPU in a few minutes. It prints the AI
+agreement with the IDRiD labels, which should match the offline evaluation (QWK 0.815). The first account
+you create becomes admin. Google sign-in is optional and needs an OAuth client and internet; e-mail and
+password work offline. Full guide, including a no-Docker SQLite mode:
+[`docs/local_stack_guide.md`](docs/local_stack_guide.md). The EAM training data (Kaggle) is only needed to
+retrain or re-evaluate the model (step 3).
 
 ### 2. Google Cloud (Cloud Run + Cloud SQL)
+
+Not deployed at the moment. The scripts are kept so it can be brought back with two commands:
 
 ```bash
 cp deploy/deploy.env.example deploy/deploy.env   # project id, OAuth client, admin e-mails
@@ -151,7 +178,8 @@ bash deploy/gcp_teardown.sh                      # delete everything afterwards
 ```
 
 Step by step: [`docs/serving_guide.md`](docs/serving_guide.md). Estimated cost for the demo set-up is about
-USD 10 per month, almost all of it the always-on database.
+USD 10 per month, almost all of it the always-on database. The code takes any PostgreSQL `DATABASE_URL`,
+so another hosted PostgreSQL can replace Cloud SQL.
 
 ### 3. Train and evaluate (GPU)
 
@@ -178,7 +206,8 @@ cd frontend && bun install && bunx vitest run && bunx tsc --noEmit -p .
 ```
 
 CI (`.github/workflows/ci.yml`) runs the backend tests on SQLite and PostgreSQL 16, the UI tests, checks
-that the committed `web/` build matches `frontend/`, and builds and smoke-tests the Cloud Run image.
+that the committed `web/` build matches `frontend/`, and builds and smoke-tests the Docker image.
+`.github/workflows/pages.yml` builds and publishes the GitHub Pages demo from `main`.
 Tests marked `real_model` need the trained weights and IDRiD and are skipped elsewhere.
 
 ---
@@ -191,7 +220,7 @@ src/            model inference, quality gate, metrics, calibration, losses, cle
 scripts/        data download, split building, training, evaluation, run comparison, robustness, import
 frontend/       React UI source (TanStack Router, Vite); built into web/ by deploy/build_web.sh
 web/            built UI served by the API at /
-deploy/         Cloud Run / Cloud SQL deploy, import and teardown scripts
+deploy/         GitHub Pages demo build; Cloud Run / Cloud SQL deploy, import and teardown scripts
 data/splits/    frozen clean split, ID registry, IDRiD metadata (synthetic IDs), checksums
 models/         per-run configs, histories, eval summaries, figures; logs/ (weights are git-ignored)
 reports/        data overview figures, corruption robustness, dataset version check
@@ -227,6 +256,26 @@ tests/          pytest suite (tiny random-weights model for CI)
   validated against lesion masks, so they are not shown to clinicians.
 - **Not validated in a clinical workflow**: no prospective study, no reader study, synthetic demographics
   in the demo data.
+
+## Licence and citation
+
+- **Code:** [Apache-2.0](LICENSE). Redistributions must keep the [`NOTICE`](NOTICE) file.
+- **Weights:** [CC BY-NC 4.0](https://huggingface.co/rmsandu/dr-grading-swinv2-tiny-512). The training photos'
+  terms (EyePACS, APTOS 2019, Messidor) limit their use to non-commercial research.
+- **Demo photos:** IDRiD, CC BY 4.0 (Porwal et al., 2018).
+
+If you use the code, the demo or the model, please cite it. GitHub's "Cite this repository" button
+reads [`CITATION.cff`](CITATION.cff):
+
+```bibtex
+@software{sandu_dr_grading_2026,
+  author  = {Sandu, Raluca M.},
+  title   = {Diabetic retinopathy grading: a blind-first clinical review workbench with a SwinV2-tiny model},
+  year    = {2026},
+  url     = {https://github.com/rmsandu/diabetic_retinopathy_grading},
+  license = {Apache-2.0}
+}
+```
 
 ## Acknowledgements and licences
 

@@ -22,7 +22,12 @@ const fmtPct = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(
 const fmtNum = (v: number | null) => (v === null ? "—" : v.toFixed(3));
 
 export function DashboardView({ cases, gradesByImage, onOpenCase }: DashboardViewProps) {
-  const pairedRows: Array<{ c: FundusCase; clin: ClinicianGradeRecord; aiGrade: DRGrade; aiConf: number }> = [];
+  const pairedRows: Array<{
+    c: FundusCase;
+    clin: ClinicianGradeRecord;
+    aiGrade: DRGrade;
+    aiConf: number;
+  }> = [];
   for (const c of cases) {
     const clin = gradesByImage[c.imageId];
     if (!clin || clin.imageQuality === "ungradable") continue;
@@ -54,8 +59,8 @@ export function DashboardView({ cases, gradesByImage, onOpenCase }: DashboardVie
       <div className="rounded-xl border border-dashed border-border bg-card p-8 text-center">
         <h2 className="text-lg font-semibold text-foreground">No graded cases yet</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Grade at least one image in the Fundus Viewer to compute clinician-vs-AI agreement and populate the 5×5
-          confusion matrix.
+          Grade at least one image in the Fundus Viewer to compute clinician-vs-AI agreement and
+          populate the 5×5 confusion matrix.
         </p>
       </div>
     );
@@ -73,14 +78,18 @@ export function DashboardView({ cases, gradesByImage, onOpenCase }: DashboardVie
         ].map((kpi) => (
           <div key={kpi.label} className="rounded-xl border border-border bg-card p-4">
             <p className="text-xs text-muted-foreground">{kpi.label}</p>
-            <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">{kpi.value}</p>
+            <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-foreground">
+              {kpi.value}
+            </p>
           </div>
         ))}
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-border bg-card p-4 lg:col-span-7">
-          <h2 className="mb-3 text-base font-semibold text-foreground">5×5 Confusion Matrix (Clinician vs AI)</h2>
+          <h2 className="mb-3 text-base font-semibold text-foreground">
+            5×5 Confusion Matrix (Clinician vs AI)
+          </h2>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-center text-xs">
               <thead>
@@ -127,7 +136,9 @@ export function DashboardView({ cases, gradesByImage, onOpenCase }: DashboardVie
 
         <div className="flex flex-col justify-between gap-4 rounded-xl border border-border bg-card p-4 lg:col-span-5">
           <div className="space-y-3">
-            <h2 className="text-base font-semibold text-foreground">Referable DR Breakdown (Grade ≥ 2)</h2>
+            <h2 className="text-base font-semibold text-foreground">
+              Referable DR Breakdown (Grade ≥ 2)
+            </h2>
             <dl className="grid grid-cols-2 gap-2.5 text-sm">
               <div className="rounded-lg border border-border bg-background/50 p-3">
                 <dt className="text-xs text-muted-foreground">AI Sensitivity</dt>
@@ -167,9 +178,13 @@ export function DashboardView({ cases, gradesByImage, onOpenCase }: DashboardVie
       </div>
 
       <div className="rounded-xl border border-border bg-card p-4">
-        <h2 className="mb-3 text-base font-semibold text-foreground">Disagreement Cases ({disagreements.length})</h2>
+        <h2 className="mb-3 text-base font-semibold text-foreground">
+          Disagreement Cases ({disagreements.length})
+        </h2>
         {disagreements.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No disagreements between clinician and AI so far.</p>
+          <p className="text-sm text-muted-foreground">
+            No disagreements between clinician and AI so far.
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">

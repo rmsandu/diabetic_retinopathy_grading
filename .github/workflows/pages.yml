@@ -1,0 +1,54 @@
+# Public demo on GitHub Pages (static: no server, no database, no cost). See deploy/build_pages.sh.
+# One-time setup, once the repository is public: Settings -> Pages -> Source: "GitHub Actions".
+name: Pages demo
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # Pages needs a public repository on the free plan; skip quietly while it is private.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Python packages for the photo preparation (no torch: the AI scores are in demo.json)
+        run: pip install "pandas>=2.2" "pillow>=10.3" "numpy>=1.26" "requests>=2.32"
+      - name: IDRiD download (Zenodo, CC BY 4.0), cached between runs
+        uses: actions/cache@v4
+        with:
+          path: data/idrid
+          key: idrid-zenodo-17219542
+      - name: Build the site
+        run: bash deploy/build_pages.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
