@@ -4,7 +4,7 @@ title: "Diabetic retinopathy grading: a blind-first clinical review workbench wi
 type: software
 authors:
   - family-names: Sandu
-    given-names: Raluca M.
+    given-names: R.M.
 repository-code: "https://github.com/rmsandu/diabetic_retinopathy_grading"
 url: "https://rmsandu.github.io/diabetic_retinopathy_grading/"
 license: Apache-2.0

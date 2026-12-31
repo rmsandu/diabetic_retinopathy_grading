@@ -1,5 +1,5 @@
 Diabetic retinopathy grading workbench
-Copyright 2026 Raluca M. Sandu
+Copyright 2026 R.M. Sandu
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE). Under section 4(d)
 of that licence, redistributions and derivative works must keep this NOTICE file.
@@ -7,7 +7,7 @@ of that licence, redistributions and derivative works must keep this NOTICE file
 If you use this software, the hosted demo or the trained model in research, teaching or a
 product, please cite it (see CITATION.cff, or the "Cite this repository" button on GitHub):
 
-  Sandu, R. M. (2026). Diabetic retinopathy grading: a blind-first clinical review workbench
+  Sandu, R.M. (2026). Diabetic retinopathy grading: a blind-first clinical review workbench
   with a SwinV2-tiny model. https://github.com/rmsandu/diabetic_retinopathy_grading
 
 The trained weights are published separately under CC BY-NC 4.0:

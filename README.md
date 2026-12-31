@@ -269,7 +269,7 @@ reads [`CITATION.cff`](CITATION.cff):
 
 ```bibtex
 @software{sandu_dr_grading_2026,
-  author  = {Sandu, Raluca M.},
+  author  = {Sandu, R.M.},
   title   = {Diabetic retinopathy grading: a blind-first clinical review workbench with a SwinV2-tiny model},
   year    = {2026},
   url     = {https://github.com/rmsandu/diabetic_retinopathy_grading},
