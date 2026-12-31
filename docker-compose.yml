@@ -5,7 +5,8 @@
 #   docker compose up -d --build    # API on http://localhost:8080, docs at /docs
 #   docker compose run --rm api python scripts/import_idrid_to_db.py --idrid-dir /idrid --score
 #
-# Needs models/clean_v1_A_ce_512/model.safetensors in this folder at build time (copy it from the 4090).
+# Needs models/clean_v1_A_ce_512/model.safetensors in this folder at build time:
+#   hf download rmsandu/dr-grading-swinv2-tiny-512 --local-dir models/clean_v1_A_ce_512
 services:
   db:
     image: postgres:16-alpine

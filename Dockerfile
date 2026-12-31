@@ -1,7 +1,7 @@
 # DR grading API for Google Cloud Run (CPU). Build from the repo root:
 #   docker build --platform linux/amd64 -t dr-api .
 # The trained weights are copied in at build time from models/clean_v1_A_ce_512/
-# (model.safetensors is git-ignored, so build on the machine that has it).
+# (model.safetensors is git-ignored: hf download rmsandu/dr-grading-swinv2-tiny-512 --local-dir models/clean_v1_A_ce_512).
 FROM python:3.12-slim
 
 # CPU wheels by default; override with --build-arg TORCH_INDEX_URL=... if that index is unreachable.

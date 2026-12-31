@@ -1,0 +1,22 @@
+Diabetic retinopathy grading workbench
+Copyright 2026 Raluca M. Sandu
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE). Under section 4(d)
+of that licence, redistributions and derivative works must keep this NOTICE file.
+
+If you use this software, the hosted demo or the trained model in research, teaching or a
+product, please cite it (see CITATION.cff, or the "Cite this repository" button on GitHub):
+
+  Sandu, R. M. (2026). Diabetic retinopathy grading: a blind-first clinical review workbench
+  with a SwinV2-tiny model. https://github.com/rmsandu/diabetic_retinopathy_grading
+
+The trained weights are published separately under CC BY-NC 4.0:
+  https://huggingface.co/rmsandu/dr-grading-swinv2-tiny-512
+
+Third-party work this product builds on (not covered by the licence above):
+  - SwinV2-tiny ImageNet-1k checkpoint microsoft/swinv2-tiny-patch4-window8-256, Microsoft,
+    Apache-2.0. Liu et al., Swin Transformer V2, CVPR 2022.
+  - IDRiD Disease Grading photos and labels, used for the external test and the demo:
+    Porwal et al., Data 2018, doi:10.3390/data3030025, CC BY 4.0 (Zenodo 17219542).
+  - EAM training data (EyePACS, APTOS 2019, Messidor via Kaggle): not redistributed here; used
+    under the source datasets' terms (non-commercial research and education).
