@@ -76,7 +76,11 @@ def demo_photos(idrid_dir: Path, metadata_csv: Path = METADATA_CSV) -> list[dict
                 "imageId": row["image_id"], "patientId": row["patient_id"],
                 "eye": row["eye"] if row["eye"] in ("left", "right") else "unknown", "age": None,
                 "patientIdSynthetic": True, "ageSynthetic": False,
-                "image": f"images/{row['image_path']}", "sourceSha256": row["source_sha256"],
+                # the IDRiD original it is made from: the noisy JPEG itself is generated again on every
+                # build, and its bytes depend on the Pillow and numpy versions
+                "image": f"images/{row['image_path']}",
+                "sourceSha256": file_sha256(Path(idrid_dir) / quality_examples.IDRID_IMAGES
+                                            / ex["origin_folder"] / f"{ex['origin_image']}.jpg"),
             },
             "reference": None,  # not a real case: no ground truth
             "model_input": lambda row=row: row["data"],

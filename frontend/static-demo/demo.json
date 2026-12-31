@@ -1,6 +1,6 @@
 {
  "modelVersion": "clean_v1_A_ce_512@9baa4e3ef565",
- "generatedAt": "2026-12-31T13:42:34+00:00",
+ "generatedAt": "2026-12-31T14:00:49+00:00",
  "source": "IDRiD Disease Grading (Porwal et al. 2018, CC BY 4.0, Zenodo 17219542)",
  "cases": [
   {
@@ -5621,7 +5621,7 @@
    "patientIdSynthetic": true,
    "ageSynthetic": false,
    "image": "images/examples/QC-NOISE-01.jpg",
-   "sourceSha256": "5b905d3c5f74b9e5bea6346feaf758dc12d767cef19e019ed16206a63982849c"
+   "sourceSha256": "59e7d08b451d8ce4d53e964b5f9a186e7922b249cd912a74eb4783ea005fad3e"
   },
   {
    "imageId": "QC-NOISE-02",
@@ -5631,7 +5631,7 @@
    "patientIdSynthetic": true,
    "ageSynthetic": false,
    "image": "images/examples/QC-NOISE-02.jpg",
-   "sourceSha256": "45e3b48e27fa125a2897aa6e85fa66f10698ca2b618ad1034f51f0819aaf2711"
+   "sourceSha256": "e771c52174be5d9a11e3b3ea0f80ea8a1fd1dc0a5135a0d2ea5348ff30eb5e62"
   }
  ],
  "aiScores": {
