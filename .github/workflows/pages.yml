@@ -30,7 +30,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
-      - name: Python packages for the photo preparation (no torch: the AI scores are in demo.json)
+      - name: "Python packages for the photo preparation (no torch: the AI scores are in demo.json)"
         run: pip install "pandas>=2.2" "pillow>=10.3" "numpy>=1.26" "requests>=2.32"
       - name: IDRiD download (Zenodo, CC BY 4.0), cached between runs
         uses: actions/cache@v4
