@@ -14,6 +14,18 @@ permissions:
   contents: read
 
 jobs:
+  # A YAML error in another workflow only shows up as a 0-second failed run of that workflow;
+  # check every workflow file here so it fails with a readable message.
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 30
